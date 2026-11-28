@@ -1,0 +1,9 @@
+[project]
+name = "lab-cloudflare"
+version = "0.1.0"
+description = "Cloudflare DNS records and the homelab tunnel (Pulumi program)"
+requires-python = ">=3.13"
+dependencies = [
+    "pulumi>=3.278.0,<4",
+    "pulumi-cloudflare>=6.24.0,<7",
+]

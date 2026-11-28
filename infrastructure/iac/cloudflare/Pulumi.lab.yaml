@@ -1,0 +1,22 @@
+config:
+  lab-cloudflare:zone: sanskararora.in
+  lab-cloudflare:tunnelName: homelab
+  lab-cloudflare:records:
+    - name: "*.lab.sanskararora.in"
+      type: A
+      content: 10.10.10.1
+    - name: postgres.sanskararora.in
+      type: A
+      content: 10.10.10.3
+  lab-cloudflare:tunnelHostnames:
+    - hostname: sanskararora.in
+      service: http://main-site.exposed-sites.svc.cluster.local:80
+    - hostname: www.sanskararora.in
+      service: http://main-site.exposed-sites.svc.cluster.local:80
+    - hostname: airflow.sanskararora.in
+      service: http://airflow-api-server.airflow.svc.cluster.local:8080
+    - hostname: grafana.sanskararora.in
+      service: http://grafana.monitoring.svc.cluster.local:80
+    - hostname: notes.sanskararora.in
+      service: http://notes-site.exposed-sites.svc.cluster.local:80
+encryptionsalt: v1:7burKaASwX0=:v1:hAHTvG6yosKnTGb8:CaIV5mqNmFWeBA8t7emGX1z8WTTLKA==

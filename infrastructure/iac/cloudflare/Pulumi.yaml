@@ -1,0 +1,7 @@
+name: lab-cloudflare
+description: Cloudflare DNS records and the homelab tunnel for services exposed via *sanskararora.in
+runtime:
+  name: python
+  options:
+    toolchain: uv
+    virtualenv: .venv
