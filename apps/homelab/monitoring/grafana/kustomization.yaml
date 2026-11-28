@@ -17,6 +17,7 @@ configMapGenerator:
       - dashboards/homelab/homelab-airflow.json
       - dashboards/homelab/homelab-data.json
       - dashboards/homelab/homelab-flux.json
+      - dashboards/homelab/homelab-jellyfin.json
       - dashboards/homelab/homelab-kubernetes.json
       - dashboards/homelab/homelab-logs.json
       - dashboards/homelab/homelab-network.json

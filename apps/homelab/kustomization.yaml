@@ -6,3 +6,4 @@ resources:
   - monitoring
   - airflow
   - exposed_sites
+  - media

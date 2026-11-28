@@ -1,0 +1,92 @@
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: jellyfin
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: https://jellyfin.github.io/jellyfin-helm
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: jellyfin
+  namespace: media
+spec:
+  interval: 30m
+  timeout: 10m
+  chart:
+    spec:
+      chart: jellyfin
+      version: "3.7.0"
+      sourceRef:
+        kind: HelmRepository
+        name: jellyfin
+        namespace: flux-system
+  install:
+    remediation: { retries: 3 }
+  upgrade:
+    remediation: { retries: 3 }
+  values:
+    image:
+      tag: "12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
+    # One SQLite database: the old pod must stop before the new one opens it.
+    deploymentStrategy:
+      type: Recreate
+    nodeSelector:
+      kubernetes.io/hostname: msi
+    podAnnotations:
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "8096"
+      prometheus.io/path: /metrics
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      # msi's `render` group, which owns /dev/dri/renderD*.
+      supplementalGroups: [991]
+      seccompProfile:
+        type: RuntimeDefault
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+    # Starting point; resize from the first week of use.
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "4", memory: 4Gi, gpu.intel.com/i915: 1 }
+    jellyfin:
+      env:
+        - name: JELLYFIN_PublishedServerUrl
+          value: https://jellyfin.lab.sanskararora.in
+    persistence:
+      config:
+        size: 10Gi
+        storageClass: local-path
+      # The chart's /media becomes an empty dir; the served folders are mounted inside it below.
+      media:
+        enabled: false
+        readOnly: false
+      cache:
+        enabled: true
+        size: 20Gi
+        storageClass: local-path
+    # One read-only mount per served folder, at the same path relative to the disk.
+    # `Directory` means the pod will not start when the disk is not mounted.
+    volumes:
+      - name: hdd1-mvs
+        hostPath: { path: /srv/media/hdd1/mvs, type: Directory }
+      - name: hdd1-wbs
+        hostPath: { path: /srv/media/hdd1/wbs, type: Directory }
+      - name: hdd1-videos
+        hostPath: { path: /srv/media/hdd1/videos, type: Directory }
+      - name: hdd1-locker
+        hostPath: { path: "/srv/media/hdd1/prog/PageMaker 7.0/Locker", type: Directory }
+    volumeMounts:
+      - { name: hdd1-mvs, mountPath: /media/hdd1/mvs, readOnly: true }
+      - { name: hdd1-wbs, mountPath: /media/hdd1/wbs, readOnly: true }
+      - { name: hdd1-videos, mountPath: /media/hdd1/videos, readOnly: true }
+      - { name: hdd1-locker, mountPath: "/media/hdd1/prog/PageMaker 7.0/Locker", readOnly: true }
+    metrics:
+      enabled: true
