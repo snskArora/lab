@@ -19,4 +19,19 @@ config:
       service: http://grafana.monitoring.svc.cluster.local:80
     - hostname: notes.sanskararora.in
       service: http://notes-site.exposed-sites.svc.cluster.local:80
+    - hostname: hooks.sanskararora.in
+      path: ^/hook/
+      service: http://webhook-receiver.flux-system.svc.cluster.local:80
+  lab-cloudflare:serviceTokenApps:
+    - name: flux-hooks
+      hostname: hooks.sanskararora.in
+  lab-cloudflare:rateLimits:
+    - hostname: hooks.sanskararora.in
+      requestsPer10s: 5
+  lab-cloudflare:cacheHosts:
+    - sanskararora.in
+    - notes.sanskararora.in
+  lab-cloudflare:hostRedirects:
+    - from: www.sanskararora.in
+      to: sanskararora.in
 encryptionsalt: v1:7burKaASwX0=:v1:hAHTvG6yosKnTGb8:CaIV5mqNmFWeBA8t7emGX1z8WTTLKA==

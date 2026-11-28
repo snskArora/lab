@@ -9,6 +9,9 @@
 #   14-cloudflare.sh import          like up, adopting the existing DNS records. Pulumi stops without changes if any
 #                                    value in Pulumi.lab.yaml differs from Cloudflare.
 #   14-cloudflare.sh tunnel-secret   fetch the tunnel's run token into passwords.json and Secret cloudflared/tunnel-token
+#   14-cloudflare.sh adopt-rules     bring cache, redirect and rate limiting rules made in the dashboard under Pulumi
+#                                    (once, when up fails because such a ruleset already exists); the next up rewrites them
+#   14-cloudflare.sh access-tokens   save the Access service tokens (client id/secret) into passwords.json
 #
 # install and every Pulumi run happen in a capped scope: 5 GiB memory, no swap, 6 CPUs, lowest priority. Over the cap
 # the job is killed, not the desktop.
@@ -16,12 +19,15 @@
 # passwords.json (repo root, gitignored):
 #   .pulumi.cloudflare.token, .pulumi.cloudflare.account_id   added by hand; this script only reads them
 #   .pulumi.passphrase                                        generated once; encrypts secrets in the state
+#   .cloudflare.access_tokens {<app>: {clientId, clientSecret, expiresAt}}   written by access-tokens
 #   .cloudflare.tunnel {id, name, token}                      written by tunnel-secret; a different tunnel's entry
 #                                                             is kept as .cloudflare.tunnel_old for rollback
 # State lives outside the repo in ~/.local/state/pulumi.
 #
 # Account token (Cloudflare dashboard -> Manage Account -> Account API Tokens -> Create Token -> Custom token):
-#   Zone / DNS / Edit and Zone / Zone / Read on sanskararora.in, Account / Cloudflare Tunnel / Edit
+#   Zone / DNS / Edit, Zone / Zone / Read, Zone / Zone WAF / Edit, Zone / Cache Rules / Edit and
+#   Zone / Dynamic URL Redirects / Edit on sanskararora.in; Account / Cloudflare Tunnel / Edit,
+#   Account / Access: Apps and Policies / Edit, Account / Access: Service Tokens / Edit
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,8 +41,8 @@ API=https://api.cloudflare.com/client/v4
 die() { echo "ERROR: $*" >&2; exit 1; }
 cmd=${1:-}
 case $cmd in
-  install | preview | up | refresh | import-preview | import | tunnel-secret) ;;
-  *) die "usage: $0 install|preview|up|refresh|import-preview|import|tunnel-secret" ;;
+  install | preview | up | refresh | import-preview | import | tunnel-secret | adopt-rules | access-tokens) ;;
+  *) die "usage: $0 install|preview|up|refresh|import-preview|import|tunnel-secret|adopt-rules|access-tokens" ;;
 esac
 
 capped() {
@@ -108,7 +114,14 @@ zone_id=$(jq -r '.result[0].id // empty' "$TMP/zone.json")
   die "zone $ZONE belongs to a different account than .pulumi.cloudflare.account_id"
 cf "/zones/$zone_id/dns_records?per_page=1" >/dev/null || die "token cannot read DNS records of $ZONE (needs Zone / DNS / Edit)"
 cf "/accounts/$account_id/cfd_tunnel?is_deleted=false&per_page=1" >/dev/null || die "token cannot read tunnels (needs Account / Cloudflare Tunnel / Edit)"
-echo "    token is active, sees zone $ZONE and the account's tunnels"
+# 200 or 404 (no such ruleset yet) means the token may look; 403 means a missing permission.
+status() { curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -H @"$TMP/auth" "$API$1"; }
+for check in "http_ratelimit:Zone / Zone WAF / Edit" "http_request_cache_settings:Zone / Cache Rules / Edit" "http_request_dynamic_redirect:Zone / Dynamic URL Redirects / Edit"; do
+  [[ $(status "/zones/$zone_id/rulesets/phases/${check%%:*}/entrypoint") =~ ^(200|404)$ ]] || die "token cannot read the ${check%%:*} rules of $ZONE (needs ${check#*:})"
+done
+cf "/accounts/$account_id/access/apps?per_page=1" >/dev/null || die "token cannot read Access applications (needs Account / Access: Apps and Policies / Edit)"
+cf "/accounts/$account_id/access/service_tokens?per_page=1" >/dev/null || die "token cannot read Access service tokens (needs Account / Access: Service Tokens / Edit)"
+echo "    token is active, sees zone $ZONE, its rules, the account's tunnels and Access"
 
 jq -r '.pulumi.passphrase // empty' "$FILE" | tr -d '\n' > "$TMP/passphrase"
 if [[ ! -s $TMP/passphrase ]]; then
@@ -142,6 +155,33 @@ case $cmd in
   refresh) capped pulumi refresh --diff ;;
   import-preview) import_ids && capped pulumi preview --diff ;;
   import) import_ids && capped pulumi up --diff ;;
+  adopt-rules)
+    pulumi stack export > "$TMP/state.json"
+    for pair in http_request_cache_settings:ruleset-cache http_request_dynamic_redirect:ruleset-redirects http_ratelimit:ruleset-ratelimit; do
+      phase=${pair%%:*} name=${pair#*:}
+      if jq -e --arg n "::$name" '.deployment.resources[]? | select(.urn | endswith($n))' "$TMP/state.json" >/dev/null; then
+        echo "    $phase: already managed by Pulumi"
+        continue
+      fi
+      if [[ $(status "/zones/$zone_id/rulesets/phases/$phase/entrypoint") == 404 ]]; then
+        echo "    $phase: none in Cloudflare yet; up creates it"
+        continue
+      fi
+      id=$(cf "/zones/$zone_id/rulesets/phases/$phase/entrypoint" | jq -r '.result.id // empty')
+      [[ $id =~ ^[0-9a-f]{32}$ ]] || die "unexpected ruleset id for $phase: $id"
+      capped pulumi import --yes --generate-code=false cloudflare:index/ruleset:Ruleset "$name" "zones/$zone_id/$id"
+      echo "    $phase: adopted ruleset $id; the next preview shows how up will rewrite its rules"
+    done
+    ;;
+  access-tokens)
+    pulumi stack output serviceTokens --show-secrets --json > "$TMP/tokens.json" 2>/dev/null || die "the stack has no serviceTokens output yet; run up first"
+    jq -e 'type == "object"' "$TMP/tokens.json" >/dev/null || die "unexpected serviceTokens output"
+    # shellcheck disable=SC2016 # $t is a jq variable
+    save 'del(.cloudflare.access_tokens)' --slurpfile t "$TMP/tokens.json" '.cloudflare.access_tokens = $t[0]'
+    jq -r 'to_entries[] | "    \(.key): client id \(.value.clientId), expires \(.value.expiresAt)"' "$TMP/tokens.json"
+    echo "    saved under .cloudflare.access_tokens in $FILE; show a secret with:"
+    echo "    jq -r '.cloudflare.access_tokens[\"<app>\"].clientSecret' $FILE"
+    ;;
   tunnel-secret)
     tunnel_id=$(pulumi stack output tunnelId 2>/dev/null) || die "the stack has no tunnelId output yet; run import first"
     [[ $tunnel_id =~ ^[0-9a-f-]{36}$ ]] || die "unexpected tunnelId output: $tunnel_id"

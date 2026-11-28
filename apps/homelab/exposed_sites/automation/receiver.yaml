@@ -1,4 +1,3 @@
-# Not used yet (not listed in any kustomization.yaml): kept for automatic deploys (option A in my_site pad.md P30).
 # Called by the my_site CI after it pushes an image. Public via the tunnel at hooks.sanskararora.in (path ^/hook/),
 # behind a Cloudflare Access service token. The URL path is in `kubectl -n flux-system get receiver exposed-sites`.
 apiVersion: notification.toolkit.fluxcd.io/v1
@@ -17,3 +16,6 @@ spec:
     - apiVersion: image.toolkit.fluxcd.io/v1
       kind: ImageRepository
       name: notes-site
+    - apiVersion: image.toolkit.fluxcd.io/v1
+      kind: ImageUpdateAutomation
+      name: exposed-sites

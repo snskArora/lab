@@ -9,15 +9,11 @@ Every public website, in namespace `exposed-sites`, each installed from the shar
 
 ## Deploying a new build
 
-Image tags are pinned. Every push to `my_site` `main` and every vault sync makes CI push both images with the same tag, `<yyyymmddHHMMSS>-<sha7>`. To deploy the newest one:
+Automatic (my_site decision D70). Every push to `my_site` `main` and every vault sync makes CI push both images with the same tag, `<yyyymmddHHMMSS>-<sha7>`, then call the Receiver. Flux scans GHCR, the ImagePolicies pick the newest tag, the ImageUpdateAutomation commits it to the two HelmReleases here (`exposed-sites: deploy <tag>`, by fluxcdbot), and the releases roll out. CI waits until both sites serve the new `/version.txt`, then purges the Cloudflare cache. Without a call, Flux still checks every 12 hours.
 
-```sh
-t=$(curl -s "https://ghcr.io/token?scope=repository:snskarora/my_site/main_site:pull" | jq -r .token)
-TAG=$(curl -s -H "Authorization: Bearer $t" https://ghcr.io/v2/snskarora/my_site/main_site/tags/list | jq -r '[.tags[] | select(test("^[0-9]{14}-[0-9a-f]{7}$"))] | max')
-sed -i "s|^      tag: .*|      tag: \"$TAG\"|" apps/homelab/exposed_sites/main_site.yaml apps/homelab/exposed_sites/notes_site.yaml
-```
+Because Flux commits to `main`, pull before pushing your own changes to this repo.
 
-Commit and push; Flux upgrades both releases. Then purge the Cloudflare cache (Caching → Configuration → Purge Everything) so edited images and scripts show up.
+By hand (to roll back, or if automation is off): set `tag:` in both files (keep the `$imagepolicy` comment), commit and push, then purge the cache (Caching → Configuration → Purge Everything). With automation on, a newer image replaces a hand-set older tag on the next scan; to pin a version, suspend the automation first (`flux suspend image update exposed-sites`).
 
 ## Routing (tunnel hostnames in `infrastructure/iac/cloudflare/Pulumi.lab.yaml`)
 
@@ -26,11 +22,14 @@ Commit and push; Flux upgrades both releases. Then purge the Cloudflare cache (C
 | `sanskararora.in` | `http://main-site.exposed-sites.svc.cluster.local:80` |
 | `www.sanskararora.in` | same (a Cloudflare redirect rule sends it to the apex first) |
 | `notes.sanskararora.in` | `http://notes-site.exposed-sites.svc.cluster.local:80` |
+| `hooks.sanskararora.in`, path `^/hook/` | `http://webhook-receiver.flux-system.svc.cluster.local:80`, behind Cloudflare Access (service token `flux-hooks`) and a rate limit |
 
 ## Adding a site
 
 Copy a HelmRelease, change `metadata.name` and `values.image`, list it in [kustomization.yaml](kustomization.yaml), add its tunnel hostname, and add a matrix entry in `my_site`'s `sites.yml` if it is built there.
 
-## Automatic deploys (later)
+## Automation pieces
 
-[automation/](automation/) holds the Flux image automation for option A in the `my_site` repo's `pad.md` P30; it is not listed anywhere yet. To turn it on: install the image controllers (`flux bootstrap ... --components-extra=image-reflector-controller,image-automation-controller`), run `scripts/13-site-secrets.sh` and add the printed public key to this repo as a deploy key with write access, add `# {"$imagepolicy": "flux-system:<release>:tag"}` after each `tag:` line, list `automation` in [kustomization.yaml](kustomization.yaml) (with its own kustomization file), and route `hooks.sanskararora.in` (path `^/hook/`) to `http://webhook-receiver.flux-system.svc.cluster.local:80` behind a Cloudflare Access service token.
+[automation/](automation/): one ImageRepository and ImagePolicy per site (newest `yyyymmddHHMMSS-sha` tag), the GitRepository `lab-image-updates` with its own write deploy key (`flux-system` keeps the read-only one), the ImageUpdateAutomation `exposed-sites` (Setters strategy over this folder; each `tag:` line carries a `$imagepolicy` marker) and the Receiver `exposed-sites` (generic HMAC). Secrets come from `scripts/13-site-secrets.sh`. The image controllers are part of `clusters/homelab/flux-system/gotk-components.yaml`.
+
+Useful commands: `flux get images all -A`, `flux get helmreleases -n exposed-sites`, `kubectl -n flux-system get receiver exposed-sites -o jsonpath='{.status.webhookPath}'`.

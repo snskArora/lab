@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Secrets for the public site (my_site) and GoatCounter. Run on sunny BEFORE listing apps/homelab/exposed_sites/automation (only for automatic deploys) and
+# Secrets for the public sites (my_site) and GoatCounter. Run on sunny BEFORE pushing apps/homelab/exposed_sites/automation and listing
 # apps/homelab/goatcounter in apps/homelab/kustomization.yaml, after 07-postgres-secrets.sh knows the goatcounter
 # user, and again after a password change.
 #

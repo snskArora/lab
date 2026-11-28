@@ -1,5 +1,6 @@
-# Not used yet (not listed in any kustomization.yaml): kept for automatic deploys (option A in my_site pad.md P30).
-# Needs image-reflector-controller and image-automation-controller (not part of the default Flux install).
+# Automatic deploys (my_site decision D70). Needs image-reflector-controller and image-automation-controller (installed
+# through clusters/homelab/flux-system/gotk-components.yaml). CI calls the Receiver right after pushing; the 12h intervals
+# are only the fallback for a missed call.
 # CI pushes ghcr.io/snskarora/my_site/<site>:<UTC yyyymmddHHMMSS>-<short sha>; the newest timestamp wins.
 apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImageRepository
@@ -8,7 +9,7 @@ metadata:
   namespace: flux-system
 spec:
   image: ghcr.io/snskarora/my_site/main_site
-  interval: 24h
+  interval: 12h
 ---
 apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImagePolicy
@@ -32,7 +33,7 @@ metadata:
   namespace: flux-system
 spec:
   image: ghcr.io/snskarora/my_site/notes_site
-  interval: 24h
+  interval: 12h
 ---
 apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImagePolicy
@@ -56,7 +57,7 @@ metadata:
   name: lab-image-updates
   namespace: flux-system
 spec:
-  interval: 24h
+  interval: 12h
   url: ssh://git@github.com/snskarora/lab
   ref:
     branch: main
@@ -69,7 +70,7 @@ metadata:
   name: exposed-sites
   namespace: flux-system
 spec:
-  interval: 30m
+  interval: 12h
   sourceRef:
     kind: GitRepository
     name: lab-image-updates

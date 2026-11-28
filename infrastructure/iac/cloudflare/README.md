@@ -1,14 +1,16 @@
 # Cloudflare (Pulumi)
 
-Python Pulumi program (uv) for the `sanskararora.in` zone: a few DNS records and the homelab tunnel `homelab`. Run by hand from sunny with [scripts/14-cloudflare.sh](../../../scripts/14-cloudflare.sh). Flux does not read this folder.
+Python Pulumi program (uv) for the `sanskararora.in` zone: a few DNS records, the homelab tunnel `homelab`, Cloudflare Access for machine-only hostnames, and the zone's cache, redirect and rate limiting rules. Run by hand from sunny with [scripts/14-cloudflare.sh](../../../scripts/14-cloudflare.sh). Flux does not read this folder.
 
 | Managed here | Left as is (by hand in the dashboard) |
 |---|---|
 | `*.lab.sanskararora.in` A 10.10.10.1 (DNS only, Envoy on the LAN) | apex and `www` records |
 | `postgres.sanskararora.in` A 10.10.10.3 (DNS only) | `_domainconnect`, `_dmarc` |
 | Tunnel `homelab`, remotely managed (protected: Pulumi refuses to delete it) | `_acme-challenge` TXT records (cert-manager creates and removes them) |
-| The tunnel's routes (hostname, optional path -> in-cluster service) | Access applications, redirect rules, Workers |
+| The tunnel's routes (hostname, optional path -> in-cluster service) | Workers |
 | A proxied CNAME `<tunnel id>.cfargotunnel.com` for each route's hostname | |
+| Access applications that only let a service token through (`serviceTokenApps`), with their tokens and policies | |
+| The rate limiting rule (`rateLimits`), cache rule (`cacheHosts`) and redirects (`hostRedirects`) | |
 
 ## Files
 
@@ -33,6 +35,27 @@ Python Pulumi program (uv) for the `sanskararora.in` zone: a few DNS records and
 2. `scripts/14-cloudflare.sh preview`, read the diff.
 3. `scripts/14-cloudflare.sh up`. Pulumi shows the plan again and asks before changing anything.
 
+## Access, rate limit, cache and redirects
+
+```yaml
+lab-cloudflare:serviceTokenApps:     # Access app per hostname; only its service token gets in (401 otherwise)
+  - name: flux-hooks
+    hostname: hooks.sanskararora.in
+lab-cloudflare:rateLimits:           # Free plan: one rule, 10 s window, per IP and data centre
+  - hostname: hooks.sanskararora.in
+    requestsPer10s: 5
+lab-cloudflare:cacheHosts:           # cached as the origin's Cache-Control / Cloudflare-CDN-Cache-Control say, bypassed otherwise
+  - sanskararora.in
+  - notes.sanskararora.in
+lab-cloudflare:hostRedirects:        # 301 to https://<to><same path>, query string dropped
+  - from: www.sanskararora.in
+    to: sanskararora.in
+```
+
+Service tokens last a year (`expiresAt`). After `up`, `access-tokens` saves each token's client id and secret into `passwords.json` under `.cloudflare.access_tokens`; the `flux-hooks` pair goes into the `my_site` repo secrets `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. To rotate, `pulumi up --replace` the token (through the script's environment) and update the secrets.
+
+Each rule kind is one zone ruleset that Pulumi owns completely; rules added in the dashboard for these phases are removed on the next `up`. If the zone already has such a ruleset (for example a cache or redirect rule made by hand), `up` fails with "already exists": run `adopt-rules` once, then `preview` and `up`.
+
 Before anything reaches Cloudflare, the program refuses unknown keys (e.g. `proxy` for `proxied`), names outside the zone or with uppercase, a bad IP in an A or AAAA record, duplicate records, a CNAME next to another record on the same name, a route hostname that is also listed as a record, a service without a scheme, and an empty route list (which would delete every route).
 
 Routes changed in the Cloudflare dashboard are overwritten on the next `up`. `preview` and `refresh` show the difference first.
@@ -41,7 +64,7 @@ Routes changed in the Cloudflare dashboard are overwritten on the next `up`. `pr
 
 - **Install:** `install` runs `uv sync` (creates `.venv`, updates `uv.lock`); run it after changing `pyproject.toml`. The other commands refuse to run if the lock or `.venv` is out of date. The first `preview` also downloads the Cloudflare provider plugin.
 - **Cap:** `install` and every Pulumi command run in a capped scope (5 GiB memory, no swap, 6 CPUs, lowest priority); over the cap the job is killed, not the desktop.
-- **Token:** an account API token at `.pulumi.cloudflare.token`, with `.pulumi.cloudflare.account_id`, in `passwords.json`. Permissions: Zone / DNS / Edit and Zone / Zone / Read on sanskararora.in, Account / Cloudflare Tunnel / Edit.
+- **Token:** an account API token at `.pulumi.cloudflare.token`, with `.pulumi.cloudflare.account_id`, in `passwords.json`. Permissions on sanskararora.in: Zone / DNS / Edit, Zone / Zone / Read, Zone / Zone WAF / Edit, Zone / Cache Rules / Edit, Zone / Dynamic URL Redirects / Edit (shown as Single Redirect in some lists). Account: Cloudflare Tunnel / Edit, Access: Apps and Policies / Edit, Access: Service Tokens / Edit. The script checks each before running Pulumi and names the one that is missing.
 - **Tunnel run token:** `tunnel-secret` fetches it from Cloudflare into `.cloudflare.tunnel` and the Secret `cloudflared/tunnel-token`. cloudflared pods pick it up when they restart.
 - **State:** `~/.local/state/pulumi` on sunny, outside the repo. If it is lost, `import` adopts the records again; the tunnel would need importing by hand.
 - **Passphrase:** `.pulumi.passphrase` in `passwords.json`, generated on first use, handed to Pulumi through a temp file.
@@ -53,4 +76,4 @@ Routes changed in the Cloudflare dashboard are overwritten on the next `up`. `pr
 ## Known gaps
 
 - State only on sunny; moving runs to GitHub Actions (remote state) is in the backlog.
-- No Cloudflare Access in front of the public hostnames; each app's own login is the only gate.
+- Cloudflare Access only guards `hooks.sanskararora.in`; Airflow and Grafana rely on their own logins.

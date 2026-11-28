@@ -4,3 +4,4 @@ resources:
   - namespace.yaml
   - main_site.yaml
   - notes_site.yaml
+  - automation
