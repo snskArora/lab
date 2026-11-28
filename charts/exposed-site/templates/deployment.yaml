@@ -18,7 +18,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "exposed-site.labels" . | nindent 8 }}
+        {{- include "exposed-site.selector" . | nindent 8 }}
     spec:
       automountServiceAccountToken: false
       securityContext:

@@ -6,5 +6,5 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "exposed-site.labels" -}}
 {{ include "exposed-site.selector" . }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
