@@ -14,10 +14,10 @@ spec:
         name: flux-system
         namespace: flux-system
   install:
-    remediation: { retries: 3 }
+    remediation: {retries: 3}
   upgrade:
-    remediation: { retries: 3 }
+    remediation: {retries: 3}
   values:
     image:
       repository: ghcr.io/snskarora/my_site/main_site
-      tag: "20261128143357-9e533ae" # {"$imagepolicy": "flux-system:main-site:tag"}
+      tag: "20261128161644-ce03033" # {"$imagepolicy": "flux-system:main-site:tag"}
