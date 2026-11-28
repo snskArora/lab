@@ -1,0 +1,14 @@
+# Database for GoatCounter on the shared CNPG cluster. The role itself is declared in ../postgres/cluster.yaml.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: pg-goatcounter
+  namespace: databases
+spec:
+  cluster:
+    name: pg
+  name: goatcounter
+  owner: goatcounter
+  schemas:
+    - name: goatcounter
+      owner: goatcounter

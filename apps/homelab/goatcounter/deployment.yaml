@@ -1,0 +1,77 @@
+# Analytics for sanskararora.in. Dashboard on the LAN only (httproute.yaml); the public tunnel exposes just
+# /count and /count.js on stats.sanskararora.in. All state is in Postgres, so the pod keeps nothing.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goatcounter
+  namespace: goatcounter
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: goatcounter
+  template:
+    metadata:
+      labels:
+        app: goatcounter
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: goatcounter
+          image: docker.io/arp242/goatcounter:2.7.0@sha256:791df3317bf5ce379511181a4802aaf29127a318b372d4fe39ec59e1c5af44be
+          args: ["serve", "-listen", ":8080", "-tls", "http", "-automigrate", "-db", "$(GOATCOUNTER_DB)"]
+          env:
+            - name: GOATCOUNTER_DB
+              valueFrom:
+                secretKeyRef:
+                  name: goatcounter-db
+                  key: dsn
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: data
+              mountPath: /home/goatcounter/goatcounter-data
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: data
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: goatcounter
+  namespace: goatcounter
+spec:
+  selector:
+    app: goatcounter
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
