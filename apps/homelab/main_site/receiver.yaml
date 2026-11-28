@@ -1,0 +1,16 @@
+# Not used yet (not listed in kustomization.yaml): kept for automatic deploys (option A in my_site pad.md P30).
+# Called by the my_site CI after it pushes an image. Public via the tunnel at hooks.sanskararora.in (path ^/hook/),
+# behind a Cloudflare Access service token. The URL path is in `kubectl -n flux-system get receiver main-site`.
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Receiver
+metadata:
+  name: main-site
+  namespace: flux-system
+spec:
+  type: generic-hmac
+  secretRef:
+    name: main-site-receiver
+  resources:
+    - apiVersion: image.toolkit.fluxcd.io/v1
+      kind: ImageRepository
+      name: main-site

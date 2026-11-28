@@ -5,3 +5,4 @@ resources:
   - postgres
   - monitoring
   - airflow
+  - main_site

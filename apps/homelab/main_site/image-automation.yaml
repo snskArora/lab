@@ -1,0 +1,65 @@
+# Not used yet (not listed in kustomization.yaml): kept for automatic deploys (option A in my_site pad.md P30).
+# Needs image-reflector-controller and image-automation-controller (not part of the default Flux install).
+# CI pushes ghcr.io/snskarora/my_site/main_site:<UTC yyyymmddHHMMSS>-<short sha>; the newest timestamp wins.
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: main-site
+  namespace: flux-system
+spec:
+  image: ghcr.io/snskarora/my_site/main_site
+  interval: 24h
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: main-site
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: main-site
+  filterTags:
+    pattern: '^(?P<ts>[0-9]{14})-[a-f0-9]{7}$'
+    extract: '$ts'
+  policy:
+    numerical:
+      order: asc
+---
+# Write access for image automation only. The flux-system GitRepository keeps its read-only key.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: lab-image-updates
+  namespace: flux-system
+spec:
+  interval: 24h
+  url: ssh://git@github.com/snskarora/lab
+  ref:
+    branch: main
+  secretRef:
+    name: lab-image-updates
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: main-site
+  namespace: flux-system
+spec:
+  interval: 30m
+  sourceRef:
+    kind: GitRepository
+    name: lab-image-updates
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        name: fluxcdbot
+        email: fluxcdbot@users.noreply.github.com
+      messageTemplate: 'main-site: deploy {{range .Changed.Changes}}{{.NewValue}} {{end}}'
+    push:
+      branch: main
+  update:
+    path: ./apps/homelab/main_site
+    strategy: Setters
