@@ -1,0 +1,23 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: main-site
+  namespace: exposed-sites
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: ./charts/exposed-site
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: flux-system
+        namespace: flux-system
+  install:
+    remediation: { retries: 3 }
+  upgrade:
+    remediation: { retries: 3 }
+  values:
+    image:
+      repository: ghcr.io/snskarora/my_site/main_site
+      tag: "20261128143357-9e533ae"

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Secrets for the public site (my_site) and GoatCounter. Run on sunny BEFORE listing apps/homelab/main_site (only for automatic deploys) and
+# Secrets for the public site (my_site) and GoatCounter. Run on sunny BEFORE listing apps/homelab/exposed_sites/automation (only for automatic deploys) and
 # apps/homelab/goatcounter in apps/homelab/kustomization.yaml, after 07-postgres-secrets.sh knows the goatcounter
 # user, and again after a password change.
 #
-#   flux-system/main-site-receiver  token          HMAC secret for the Flux Receiver   .main_site.receiver_token (generated once)
-#   flux-system/lab-image-updates   identity, ...  read-write deploy key on lab        .main_site.image_updates_key (generated once)
+#   flux-system/exposed-sites-receiver token          HMAC secret for the Flux Receiver   .exposed_sites.receiver_token (generated once)
+#   flux-system/lab-image-updates   identity, ...  read-write deploy key on lab        .exposed_sites.image_updates_key (generated once)
 #   goatcounter/goatcounter-db      dsn            Postgres DSN for GoatCounter        from .postgres.users.goatcounter (read only;
 #                                                                                        skipped until 07 knows the goatcounter user)
 #
@@ -28,11 +28,11 @@ umask 077
 jq -e 'type == "object"' "$FILE" >/dev/null 2>&1 || die "$FILE is not a JSON object; fix it by hand. Nothing was changed."
 chmod 600 "$FILE"
 
-# Only ever writes .main_site (same guard as 07, 09 and 12).
+# Only ever writes .exposed_sites (same guard as 07, 09 and 12).
 save() {
   jq "$@" "$FILE" > "$FILE.tmp"
-  [[ $(jq -S 'del(.main_site)' "$FILE") == "$(jq -S 'del(.main_site)' "$FILE.tmp")" ]] ||
-    die "update would change sections other than main_site; nothing was written"
+  [[ $(jq -S 'del(.exposed_sites)' "$FILE") == "$(jq -S 'del(.exposed_sites)' "$FILE.tmp")" ]] ||
+    die "update would change sections other than exposed_sites; nothing was written"
   mv -f "$FILE.tmp" "$FILE"
 }
 
@@ -43,17 +43,17 @@ else
   echo "    no .postgres.users.goatcounter yet: skipping goatcounter/goatcounter-db (add goatcounter:pg-goatcounter to 07, run it, then rerun this)"
 fi
 
-jq -r '.main_site.receiver_token // empty' "$FILE" | tr -d '\n' > "$TMP/token"
+jq -r '.exposed_sites.receiver_token // empty' "$FILE" | tr -d '\n' > "$TMP/token"
 if [[ ! -s $TMP/token ]]; then
   openssl rand -hex 32 | tr -d '\n' > "$TMP/token"
-  echo "    generated .main_site.receiver_token"
+  echo "    generated .exposed_sites.receiver_token"
 fi
 
-jq -r '.main_site.image_updates_key // empty' "$FILE" > "$TMP/identity"
+jq -r '.exposed_sites.image_updates_key // empty' "$FILE" > "$TMP/identity"
 if [[ ! -s $TMP/identity ]]; then
   rm -f "$TMP/identity"
   ssh-keygen -q -t ed25519 -N '' -C flux-image-updates@lab -f "$TMP/identity"
-  echo "    generated .main_site.image_updates_key"
+  echo "    generated .exposed_sites.image_updates_key"
 fi
 ssh-keygen -y -f "$TMP/identity" > "$TMP/identity.pub"
 ssh-keyscan -t ed25519 github.com 2>/dev/null > "$TMP/known_hosts"
@@ -62,7 +62,7 @@ ssh-keyscan -t ed25519 github.com 2>/dev/null > "$TMP/known_hosts"
   die "github.com host key does not match GitHub's published fingerprint $GITHUB_ED25519"
 
 # shellcheck disable=SC2016 # $t and $k are jq variables
-save --rawfile t "$TMP/token" --rawfile k "$TMP/identity" '.main_site.receiver_token = $t | .main_site.image_updates_key = $k'
+save --rawfile t "$TMP/token" --rawfile k "$TMP/identity" '.exposed_sites.receiver_token = $t | .exposed_sites.image_updates_key = $k'
 
 
 secret() {
@@ -71,13 +71,13 @@ secret() {
   kubectl -n "$ns" create secret generic "$name" "$@" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   echo "    $ns/$name"
 }
-secret flux-system main-site-receiver --from-file=token="$TMP/token"
+secret flux-system exposed-sites-receiver --from-file=token="$TMP/token"
 secret flux-system lab-image-updates --from-file=identity="$TMP/identity" --from-file=identity.pub="$TMP/identity.pub" --from-file=known_hosts="$TMP/known_hosts"
 if [[ -s $TMP/dbpw ]]; then
   printf 'postgresql+postgres://goatcounter:%s@%s/goatcounter?sslmode=require' "$(cat "$TMP/dbpw")" "$DB_HOST" > "$TMP/dsn"
   secret goatcounter goatcounter-db --from-file=dsn="$TMP/dsn"
 fi
 
-echo "Recorded in $FILE under .main_site (mode 600, gitignored)."
+echo "Recorded in $FILE under .exposed_sites (mode 600, gitignored)."
 echo "Deploy key for github.com/snskarora/lab (allow write access):"
 cat "$TMP/identity.pub"

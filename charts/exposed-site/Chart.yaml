@@ -1,0 +1,5 @@
+apiVersion: v2
+name: exposed-site
+description: A public static site served by nginx (Deployment, Service, PodDisruptionBudget) with hardened defaults.
+type: application
+version: 0.1.0

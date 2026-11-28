@@ -5,4 +5,4 @@ resources:
   - postgres
   - monitoring
   - airflow
-  - main_site
+  - exposed_sites
