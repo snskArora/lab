@@ -939,6 +939,73 @@
       "id": 16
     },
     {
+      "type": "stat",
+      "title": "Mounted read-only",
+      "description": "Disks the fallback mounted read-only because ntfs3 refused read-write (dirty NTFS volume). Jellyfin still serves; copying in fails. Fix: media README, 'Disk mounted read-only'.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 4,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(node_filesystem_readonly{node=\"msi\", mountpoint=~\"/srv/media/.+\"}) or vector(0)",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "center",
+        "orientation": "auto"
+      },
+      "id": 17
+    },
+    {
       "type": "bargauge",
       "title": "Space used",
       "description": "",
@@ -947,9 +1014,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 0,
+        "x": 4,
         "y": 32,
-        "w": 8,
+        "w": 6,
         "h": 8
       },
       "targets": [
@@ -1008,7 +1075,7 @@
         "namePlacement": "left",
         "sizing": "auto"
       },
-      "id": 17
+      "id": 18
     },
     {
       "type": "timeseries",
@@ -1019,9 +1086,9 @@
         "uid": "${datasource}"
       },
       "gridPos": {
-        "x": 8,
+        "x": 10,
         "y": 32,
-        "w": 16,
+        "w": 14,
         "h": 8
       },
       "targets": [
@@ -1084,7 +1151,7 @@
           "sort": "desc"
         }
       },
-      "id": 18
+      "id": 19
     },
     {
       "type": "row",
@@ -1097,7 +1164,7 @@
         "h": 1
       },
       "panels": [],
-      "id": 19
+      "id": 20
     },
     {
       "type": "timeseries",
@@ -1159,7 +1226,7 @@
           "sort": "desc"
         }
       },
-      "id": 20
+      "id": 21
     },
     {
       "type": "logs",
@@ -1196,7 +1263,7 @@
         "dedupStrategy": "none",
         "prettifyLogMessage": false
       },
-      "id": 21
+      "id": 22
     }
   ],
   "id": null
