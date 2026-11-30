@@ -83,6 +83,9 @@ spec:
       # One JSON object per line, so VictoriaLogs gets level, dag_id, task_id, run_id as fields.
       logging:
         json_logs: "True"
+      api:
+        expose_config: 'True'
+
 
     # The Airflow UI keeps task logs for 2 hours on the pod's own disk (lost earlier if the pod restarts);
     # VictoriaLogs keeps them for 14 days.
@@ -155,3 +158,4 @@ spec:
       enabled: false
     flower:
       enabled: false
+    
