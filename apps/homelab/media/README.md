@@ -5,7 +5,7 @@ Jellyfin 12.4 (official chart 3.7.0) in namespace `media`, deployed by Flux from
 | Piece | Setup |
 |---|---|
 | UI | https://jellyfin.lab.sanskararora.in on the home network (shared Envoy, wildcard cert, local DNS from k8s-gateway). Jellyfin's own users. No outside access yet |
-| Videos | NTFS disks mounted on msi at `/srv/media/<disk>` (owned by `msi`, read-write) by [`scripts/15-media-disks.sh`](../../../scripts/15-media-disks.sh). If ntfs3 refuses read-write (dirty volume), `media-mount-fallback@<disk>.service` mounts it read-only. Only the served folders (`volumes` in `helmrelease.yaml`) reach the pod, each read-only at the same path under `/media/<disk>/` |
+| Videos | USB disks mounted on msi at `/srv/media/<disk>` (owned by `msi`, read-write) by [`scripts/15-media-disks.sh`](../../../scripts/15-media-disks.sh). Now: `t7` (Samsung T7 SSD, ext4), checked before mounting and read-only on file system errors. `hdd1` (NTFS, SMR) is retired until repaired. NTFS disks also get `media-mount-fallback@<disk>.service`, which mounts a dirty volume read-only. Only the served folders (`volumes` in `helmrelease.yaml`) reach the pod, each read-only at the same path under `/media/<disk>/` |
 | Transcoding | msi's Intel iGPU (Quick Sync), handed to the pod by the Intel GPU device plugin ([`infrastructure/controllers/intel-gpu-plugin.yaml`](../../../infrastructure/controllers/intel-gpu-plugin.yaml)) as `gpu.intel.com/i915: 1` |
 | Data | `jellyfin-config` (10Gi: settings, users, SQLite database, artwork) and `jellyfin-cache` (20Gi: transcode scratch, image cache) on local-path on msi. Not backed up |
 | Pod | Pinned to msi, runs as uid 1000, `Recreate` on upgrade (never two pods on one database). CPU limit 4, memory limit 4Gi |
@@ -16,7 +16,7 @@ Jellyfin 12.4 (official chart 3.7.0) in namespace `media`, deployed by Flux from
 
 ### First install
 
-1. On msi: `scripts/15-media-disks.sh` prints the plan; `scripts/15-media-disks.sh --apply` mounts the disk at `/srv/media/hdd1` and adds it to `/etc/fstab`.
+1. On msi: `scripts/15-media-disks.sh` prints the plan; `scripts/15-media-disks.sh --apply` mounts the disk at `/srv/media/t7` and adds it to `/etc/fstab`.
 2. Push; Flux installs the GPU plugin (controllers layer), then Jellyfin. Check:
    ```bash
    kubectl get node msi -o jsonpath='{.status.allocatable.gpu\.intel\.com/i915}{"\n"}'   # 1
@@ -43,11 +43,10 @@ Jellyfin 12.4 (official chart 3.7.0) in namespace `media`, deployed by Flux from
 From any machine with SSH access to msi:
 
 ```bash
-rsync -rt --progress <files> msi@10.10.1.10:/srv/media/hdd1/<folder>/
+rsync -rt --progress <files> msi@10.10.1.10:/srv/media/t7/<folder>/
 ```
 
-- `-rt`, not `-a`: the mount sets owner and permissions for every file, so copying them only produces errors.
-- File names with characters Windows forbids (`: ? * < > | " \`) are refused, so the disk stays readable on Windows.
+- `-rt`, not `-a`: new files get msi's normal owner and permissions, which Jellyfin can read. Permissions copied from elsewhere might not be.
 - Jellyfin picks new files up through real-time monitoring; otherwise Dashboard → Libraries → Scan All Libraries.
 
 ### Unplug the disk safely
@@ -56,46 +55,51 @@ rsync -rt --progress <files> msi@10.10.1.10:/srv/media/hdd1/<folder>/
 flux suspend helmrelease jellyfin -n media
 kubectl -n media scale deploy/jellyfin --replicas=0
 # on msi
-sudo umount /srv/media/hdd1
+sudo umount /srv/media/t7
 ```
 
-Back: plug in, `sudo systemctl start srv-media-hdd1.mount` on msi, `kubectl -n media scale deploy/jellyfin --replicas=1`, `flux resume helmrelease jellyfin -n media`.
+Back: plug in, `sudo systemctl start srv-media-t7.mount` on msi, `kubectl -n media scale deploy/jellyfin --replicas=1`, `flux resume helmrelease jellyfin -n media`.
 
-Mount through `systemctl start srv-media-<disk>.mount`, not plain `mount`: only a systemd mount triggers the read-only fallback.
+Mount through `systemctl start srv-media-<disk>.mount`, not plain `mount`: only systemd runs the ext4 check first (and the NTFS read-only fallback).
 
 ### Disk missing after a reboot or a loose cable
 
 - The pod stays in `ContainerCreating` with a hostPath "is not a directory" event: by design, so Jellyfin never scans empty folders and drops the library.
-- On msi: plug in, `sudo systemctl start srv-media-hdd1.mount`, then `kubectl -n media delete pod -l app.kubernetes.io/name=jellyfin`.
+- On msi: plug in, `sudo systemctl start srv-media-t7.mount`, then `kubectl -n media delete pod -l app.kubernetes.io/name=jellyfin`.
 - If the disk dropped while Jellyfin was running, do the same; the pod keeps the dead mount until it restarts. Do not run a library scan while the disk is missing.
 
-### Disk mounted read-only
+### Disk mounted read-only, or ext4 will not mount
 
-The board's "Mounted read-only" tile is red, `findmnt /srv/media/hdd1` shows `ro`, and `journalctl -t media-disks` has the fallback's warning. The NTFS volume is marked dirty (unplugged or powered off while mounted, or Windows Fast Startup / hibernation), and ntfs3 refuses read-write on a dirty volume. Jellyfin still serves; only copying in fails.
+The board's "Mounted read-only" tile is red and `findmnt /srv/media/t7` shows `ro`, or the mount fails its check. First rule out a USB drop or a failing disk: `sudo dmesg -T | tail -40`. With I/O errors, copy off what matters before any repair.
 
-Stop Jellyfin first: its pod keeps the filesystem alive even after the host unmounts it, and `ntfsfix` must never touch a disk the kernel still has mounted.
+Stop Jellyfin first, because its pod keeps the filesystem alive even after the host unmounts it. A repair must never touch a disk the kernel still has mounted.
 
 ```bash
 # sunny
 flux suspend helmrelease jellyfin -n media
 kubectl -n media scale deploy/jellyfin --replicas=0
-# msi (ntfsfix is in the ntfs-3g package)
-sudo umount /srv/media/hdd1
-sudo ntfsfix -d /dev/disk/by-uuid/<uuid>
-sudo systemctl start srv-media-hdd1.mount
-findmnt /srv/media/hdd1              # rw
+kubectl -n media get pods            # wait until the Jellyfin pod is gone
+# msi
+findmnt /srv/media/t7 && sudo umount /srv/media/t7
+sudo e2fsck -fn /dev/disk/by-uuid/<uuid>     # check only, changes nothing
+sudo e2fsck -f /dev/disk/by-uuid/<uuid>      # repair, asks before each fix
+sudo systemctl reset-failed srv-media-t7.mount
+sudo systemctl start srv-media-t7.mount
+findmnt /srv/media/t7                # rw
 # sunny
 kubectl -n media scale deploy/jellyfin --replicas=1
 flux resume helmrelease jellyfin -n media
 ```
 
-`ntfsfix -d` clears the dirty flag and fixes only basic problems. For a real check, run `chkdsk /f X:` on a Windows machine instead, eject the disk safely, and start the mount on msi.
+### NTFS disk is dirty (hdd1, if it comes back)
+
+ntfs3 refuses read-write on a dirty volume (a drop while mounted, or Windows Fast Startup / hibernation), and the fallback mounts it read-only (`journalctl -t media-disks`). Stop Jellyfin and unmount as above. Back up anything irreplaceable, then repair with `chkdsk X: /f` on Windows; it is the only full NTFS check. `ntfsfix -d` (package `ntfs-3g`) is the fallback: it clears the flag, empties the journal, and can overwrite the backup records (`$MFTMirr`). Its `-n` dry run changes nothing, so it ends in `Remount failed` whenever those records differ. Then start the disk's mount unit with `systemctl`.
 
 ### Add the second disk
 
 1. Plug it in; on msi `sudo blkid` gives its UUID.
-2. In `scripts/15-media-disks.sh`: add `"hdd2=<UUID>"` to `DISKS` and its folders to `SERVED`. Run the plan, then `--apply`; it also hooks the read-only fallback to the new disk.
-3. In `helmrelease.yaml`: one `hostPath` volume and one read-only mount at `/media/hdd2/<folder>` per folder. Push.
+2. In `scripts/15-media-disks.sh`: add `"<disk>=ext4:<UUID>"` (or `ntfs:`) to `DISKS` and its folders to `SERVED`. Run the plan, then `--apply`.
+3. In `helmrelease.yaml`: one `hostPath` volume and one read-only mount at `/media/<disk>/<folder>` per folder. Push.
 4. Add the folders to libraries in Jellyfin.
 
 ### Resize

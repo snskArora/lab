@@ -40,7 +40,7 @@ dashboard.ts("CPU (cores)", [(f"sum(rate(container_cpu_usage_seconds_total{{{POD
 
 dashboard.row("Media disks (msi)")
 dashboard.stat("Mounted read-only", f"sum(node_filesystem_readonly{{{DISK}}}) or vector(0)", thresholds=bad_if_above(1), decimals=0, w=4, h=8,
-               desc="Disks the fallback mounted read-only because ntfs3 refused read-write (dirty NTFS volume). Jellyfin still serves; copying in fails. Fix: media README, 'Disk mounted read-only'.")
+               desc="Disks that turned read-only: ext4 after file system errors, or NTFS through the fallback for a dirty volume. Jellyfin still serves; copying in fails. Fix: media README, 'Disk mounted read-only'.")
 dashboard.bars("Space used", f"100 - node_filesystem_avail_bytes{{{DISK}}} / node_filesystem_size_bytes{{{DISK}}} * 100", "{{mountpoint}}", maxv=100, w=6)
 dashboard.ts("USB disk throughput", [(f'sum by (device) (rate(node_disk_read_bytes_total{{node="msi", device=~"sd[a-z]"}}[{RI}]))', "{{device}} read"),
                                      (f'sum by (device) (rate(node_disk_written_bytes_total{{node="msi", device=~"sd[a-z]"}}[{RI}]))', "{{device}} write")], unit="Bps", w=14,

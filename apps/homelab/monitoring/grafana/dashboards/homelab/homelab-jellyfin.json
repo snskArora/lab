@@ -941,7 +941,7 @@
     {
       "type": "stat",
       "title": "Mounted read-only",
-      "description": "Disks the fallback mounted read-only because ntfs3 refused read-write (dirty NTFS volume). Jellyfin still serves; copying in fails. Fix: media README, 'Disk mounted read-only'.",
+      "description": "Disks that turned read-only: ext4 after file system errors, or NTFS through the fallback for a dirty volume. Jellyfin still serves; copying in fails. Fix: media README, 'Disk mounted read-only'.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

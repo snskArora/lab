@@ -11,18 +11,20 @@ case "${1:-}" in
 esac
 
 ROOT=/srv/media
-# <name>=<filesystem UUID>; each disk mounts at $ROOT/<name>.
+# <name>=<ext4|ntfs>:<filesystem UUID>; each disk mounts at $ROOT/<name>.
 DISKS=(
-  "hdd1=CAFC773BFC7720BD"
+  "t7=ext4:29cb6230-3f75-42dd-9e3b-20f6bfa2e04a"
 )
 # Folders Jellyfin serves on each disk, relative to the disk, separated by |.
 # Keep in sync with the hostPath volumes in apps/homelab/media/helmrelease.yaml.
 declare -A SERVED=(
-  [hdd1]="mvs|wbs|videos|prog/PageMaker 7.0/Locker"
+  [t7]="mvs|wbs|videos|prog/PageMaker 7.0/Locker"
 )
-# Owned by msi (1000:1000) so rsync as msi can copy in; files 644, directories 755.
-OPTS="rw,noatime,uid=1000,gid=1000,fmask=133,dmask=022,windows_names,nofail,x-systemd.device-timeout=30s"
-# ntfs3 refuses read-write on a dirty volume; this service then mounts it read-only so Jellyfin keeps serving.
+# ext4 is checked before mounting (fsck pass 2) and turns read-only on file system errors.
+EXT4_OPTS="rw,noatime,nosuid,nodev,errors=remount-ro,nofail,x-systemd.device-timeout=30s"
+# NTFS stores no Linux owner: everything belongs to msi (1000:1000); files 644, directories 755.
+NTFS_OPTS="rw,noatime,uid=1000,gid=1000,fmask=133,dmask=022,windows_names,nofail,x-systemd.device-timeout=30s"
+# NTFS only: ntfs3 refuses read-write on a dirty volume; this service then mounts it read-only so Jellyfin keeps serving.
 FALLBACK=/etc/systemd/system/media-mount-fallback@.service
 FALLBACK_UNIT="[Unit]
 Description=Mount media disk %i read-only after the read-write mount failed
@@ -49,7 +51,7 @@ check_folders() {
 }
 
 install_fallback() {
-  echo "==> Read-only fallback service"
+  echo "==> Read-only fallback service (NTFS disks)"
   if [[ $(cat "$FALLBACK" 2>/dev/null) == "$FALLBACK_UNIT" ]]; then
     echo "    present"
   elif $APPLY; then
@@ -60,12 +62,20 @@ install_fallback() {
 }
 
 setup_disk() {
-  local name=$1 uuid=$2 mnt="$ROOT/$1" dev fstype current seen="" unit dropin hook
-  echo "==> $name: UUID $uuid at $mnt"
+  local name=$1 want=${2%%:*} uuid=${2#*:} mnt="$ROOT/$1" dev fstype current seen="" unit dropin hook line
+  echo "==> $name: $want, UUID $uuid at $mnt"
+  case "$want" in
+    ext4) line="UUID=$uuid $mnt ext4 $EXT4_OPTS 0 2" ;;
+    ntfs)
+      modinfo ntfs3 >/dev/null 2>&1 || die "the ntfs3 kernel module is missing"
+      line="UUID=$uuid $mnt ntfs3 $NTFS_OPTS 0 0"
+      ;;
+    *) die "$name: unknown type $want" ;;
+  esac
   dev=$(sudo blkid -U "$uuid" || true)
   [[ -n $dev ]] || { echo "    not plugged in; skipped"; return 0; }
   fstype=$(sudo blkid -o value -s TYPE "$dev")
-  [[ $fstype == ntfs ]] || die "$dev holds $fstype, expected ntfs"
+  [[ $fstype == "$want" ]] || die "$dev holds $fstype, expected $want"
   echo "    device $dev"
   unit=$(systemd-escape -p --suffix=mount "$mnt")
   dropin=/etc/systemd/system/$unit.d/ro-fallback.conf
@@ -93,16 +103,18 @@ OnFailure=media-mount-fallback@$name.service"
     echo "    fstab entry present"
   elif $APPLY; then
     sudo cp /etc/fstab /etc/fstab.pre-media
-    echo "UUID=$uuid $mnt ntfs3 $OPTS 0 0" | sudo tee -a /etc/fstab >/dev/null
+    echo "$line" | sudo tee -a /etc/fstab >/dev/null
     if ! sudo findmnt --verify --tab-file /etc/fstab >/dev/null; then
       sudo cp /etc/fstab.pre-media /etc/fstab
       die "fstab check failed; restored /etc/fstab"
     fi
   else
-    echo "    would add to /etc/fstab: UUID=$uuid $mnt ntfs3 $OPTS 0 0"
+    echo "    would add to /etc/fstab: $line"
   fi
 
-  if [[ $(cat "$dropin" 2>/dev/null) == "$hook" ]]; then
+  if [[ $want != ntfs ]]; then
+    :
+  elif [[ $(cat "$dropin" 2>/dev/null) == "$hook" ]]; then
     echo "    read-only fallback hooked to $unit"
   elif $APPLY; then
     sudo mkdir -p "${dropin%/*}"
@@ -124,26 +136,27 @@ OnFailure=media-mount-fallback@$name.service"
 
   sudo systemctl daemon-reload
   if ! mountpoint -q "$mnt"; then
-    sudo systemctl start "$unit" || echo "    read-write mount failed (sudo dmesg | grep -i ntfs3); waiting for the read-only fallback"
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      mountpoint -q "$mnt" && break
-      sleep 1
-    done
+    if ! sudo systemctl start "$unit" && [[ $want == ntfs ]]; then
+      echo "    read-write mount failed (sudo dmesg | grep -i ntfs3); waiting for the read-only fallback"
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        mountpoint -q "$mnt" && break
+        sleep 1
+      done
+    fi
   fi
-  mountpoint -q "$mnt" || die "$mnt did not mount; see sudo dmesg | grep -i ntfs3 and journalctl -u $unit -u media-mount-fallback@$name"
+  mountpoint -q "$mnt" || die "$mnt did not mount; see sudo dmesg -T | tail -40 and journalctl -b -u $unit (runbook: apps/homelab/media/README.md)"
   if ! findmnt -rn -o OPTIONS "$mnt" | grep -q '^rw'; then
-    echo "    WARNING: mounted READ-ONLY: the NTFS volume is dirty. Jellyfin still serves; copying in fails (runbook: apps/homelab/media/README.md)"
+    echo "    WARNING: mounted READ-ONLY. Jellyfin still serves; copying in fails (runbook: apps/homelab/media/README.md)"
   fi
+  findmnt "$mnt" | sed 's/^/    /'
   check_folders "$name" "$mnt"
 }
 
 [[ $(hostname -s) == msi ]] || die "run this on msi; the media disks are attached there"
-modinfo ntfs3 >/dev/null 2>&1 || die "the ntfs3 kernel module is missing"
 sudo -v
 $APPLY && echo "APPLYING changes on msi" || echo "PLAN ONLY on msi; nothing will change. Re-run with --apply."
 install_fallback
 for entry in "${DISKS[@]}"; do
   setup_disk "${entry%%=*}" "${entry#*=}"
 done
-$APPLY && findmnt -t ntfs,ntfs3 | sed 's/^/    /'
 echo "Done."

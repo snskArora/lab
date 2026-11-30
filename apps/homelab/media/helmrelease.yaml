@@ -75,18 +75,18 @@ spec:
     # One read-only mount per served folder, at the same path relative to the disk.
     # `Directory` means the pod will not start when the disk is not mounted.
     volumes:
-      - name: hdd1-mvs
-        hostPath: { path: /srv/media/hdd1/mvs, type: Directory }
-      - name: hdd1-wbs
-        hostPath: { path: /srv/media/hdd1/wbs, type: Directory }
-      - name: hdd1-videos
-        hostPath: { path: /srv/media/hdd1/videos, type: Directory }
-      - name: hdd1-locker
-        hostPath: { path: "/srv/media/hdd1/prog/PageMaker 7.0/Locker", type: Directory }
+      - name: t7-mvs
+        hostPath: { path: /srv/media/t7/mvs, type: Directory }
+      - name: t7-wbs
+        hostPath: { path: /srv/media/t7/wbs, type: Directory }
+      - name: t7-videos
+        hostPath: { path: /srv/media/t7/videos, type: Directory }
+      - name: t7-locker
+        hostPath: { path: "/srv/media/t7/prog/PageMaker 7.0/Locker", type: Directory }
     volumeMounts:
-      - { name: hdd1-mvs, mountPath: /media/hdd1/mvs, readOnly: true }
-      - { name: hdd1-wbs, mountPath: /media/hdd1/wbs, readOnly: true }
-      - { name: hdd1-videos, mountPath: /media/hdd1/videos, readOnly: true }
-      - { name: hdd1-locker, mountPath: "/media/hdd1/prog/PageMaker 7.0/Locker", readOnly: true }
+      - { name: t7-mvs, mountPath: /media/t7/mvs, readOnly: true }
+      - { name: t7-wbs, mountPath: /media/t7/wbs, readOnly: true }
+      - { name: t7-videos, mountPath: /media/t7/videos, readOnly: true }
+      - { name: t7-locker, mountPath: "/media/t7/prog/PageMaker 7.0/Locker", readOnly: true }
     metrics:
       enabled: true
