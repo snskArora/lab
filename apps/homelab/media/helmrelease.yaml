@@ -81,6 +81,8 @@ spec:
         hostPath: { path: /srv/media/t7/wbs, type: Directory }
       - name: t7-videos
         hostPath: { path: /srv/media/t7/videos, type: Directory }
+      - name: t7-anime
+        hostPath: { path: /srv/media/t7/Anime, type: Directory }
       - name: t7-locker
         hostPath: { path: "/srv/media/t7/prog/PageMaker 7.0/Locker", type: Directory }
     volumeMounts:
