@@ -89,6 +89,7 @@ spec:
       - { name: t7-mvs, mountPath: /media/t7/mvs, readOnly: true }
       - { name: t7-wbs, mountPath: /media/t7/wbs, readOnly: true }
       - { name: t7-videos, mountPath: /media/t7/videos, readOnly: true }
+      - { name: t7-anime, mountPath: /media/t7/Anime, readOnly: true }
       - { name: t7-locker, mountPath: "/media/t7/prog/PageMaker 7.0/Locker", readOnly: true }
     metrics:
       enabled: true
