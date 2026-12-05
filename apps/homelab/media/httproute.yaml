@@ -9,7 +9,6 @@ spec:
       namespace: envoy-gateway-system
   hostnames:
     - jellyfin.lab.sanskararora.in
-    - jellyfin.sanskararora.in
   rules:
     - matches:
         - path:
