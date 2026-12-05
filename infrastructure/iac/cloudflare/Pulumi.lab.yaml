@@ -41,4 +41,10 @@ config:
   lab-cloudflare:hostRedirects:
     - from: www.sanskararora.in
       to: sanskararora.in
+  lab-cloudflare:privateNetworks:
+    - cidr: 10.10.10.1/32
+      comment: Envoy gateway (*.lab apps incl. Jellyfin), for enrolled WARP devices
+    - cidr: 10.10.1.10/32
+      comment: MicroK8s API server (msi)
+      adminOnly: true
 encryptionsalt: v1:7burKaASwX0=:v1:hAHTvG6yosKnTGb8:CaIV5mqNmFWeBA8t7emGX1z8WTTLKA==
