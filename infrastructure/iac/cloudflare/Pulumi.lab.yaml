@@ -28,6 +28,8 @@ config:
     - cidr: 10.10.1.10/32
       comment: MicroK8s API server (msi)
       adminOnly: true
+  lab-cloudflare:userHosts:            # what role user may open on the shared entries (TLS SNI match)
+    - jellyfin.lab.sanskararora.in
   lab-cloudflare:serviceTokenApps:
     - name: flux-hooks
       hostname: hooks.sanskararora.in

@@ -47,12 +47,14 @@ lab-cloudflare:privateNetworks:      # LAN addresses enrolled WARP devices reach
     adminOnly: true
 ```
 
+Envoy serves every `*.lab` app on one IP, so the users' allow rule also matches the TLS hostname (SNI) against `lab-cloudflare:userHosts` (e.g. `[jellyfin.lab.sanskararora.in]`); friends can't open Grafana or other lab apps. Admins are not limited by hostname.
+
 Who may enroll lives in `users.yaml` next to this file, gitignored so emails stay out of this public repo (copy [users.example.yaml](users.example.yaml)). Emails are also stored as secrets in the state. With `privateNetworks` set, a missing or empty `users.yaml` stops the run instead of removing everyone.
 
 | Role | Reaches | Device profile |
 |---|---|---|
 | `admin` | every `privateNetworks` entry, any port | custom profile "Admins": all entries in the split tunnel, may switch WARP modes |
-| `user` | entries without `adminOnly`, port 443 only | default profile: shared entries only |
+| `user` | entries without `adminOnly`, port 443 only, and only the hostnames in `userHosts` | default profile: shared entries only |
 
 What `up` creates: a tunnel route per entry; the Gateway TCP/UDP proxy; a One-time PIN login method; the WARP enrollment app with a policy listing every email; the default and "Admins" device profiles (split tunnel in include mode, so only these addresses go through WARP); and three Gateway network policies (admins allow, users allow on 443, block the rest of the routed ranges). The split tunnel only routes; the Gateway policies enforce. The device settings, default profile, WARP app and One-time PIN provider are account-wide: dashboard edits to them are overwritten on the next `up`, and if one already exists from the dashboard, `up` fails until it is imported or deleted.
 

@@ -204,6 +204,17 @@ validate_rules(zone_name, service_apps, rate_limits, cache_hosts, redirects)
 private_nets = cfg.get_object("privateNetworks") or []
 validate_private_networks(private_nets)
 users = load_users(USERS_FILE) if private_nets else []
+# Hostnames role "user" may open on the shared entries. Envoy serves every *.lab app on one IP, so without this
+# a friend allowed to reach Jellyfin could also reach Grafana and the rest. Matched on the TLS SNI (port 443 only).
+user_hosts = cfg.get_object("userHosts") or []
+if private_nets:
+    if not isinstance(user_hosts, list) or not user_hosts:
+        fail("userHosts: list the hostnames friends (role user) may open, e.g. [jellyfin.lab.sanskararora.in]")
+    for h in user_hosts:
+        if not isinstance(h, str) or h != h.lower() or not h.endswith("." + zone_name) or "*" in h:
+            fail(f"userHosts: {h!r} must be a lowercase hostname under {zone_name}, no wildcards")
+    if len(set(user_hosts)) != len(user_hosts):
+        fail("userHosts: duplicate hostname")
 
 # Import mode (scripts/14-cloudflare.sh import): DNS records that already exist are adopted, unchanged.
 try:
@@ -435,10 +446,13 @@ if private_nets:
     cloudflare.ZeroTrustGatewayPolicy(
         "gateway-allow-users",
         account_id=account_id,
-        name="Private networks: users, HTTPS to shared entries",
+        name="Private networks: users, HTTPS to userHosts only",
         action="allow",
         filters=["l4"],
-        traffic=f"net.dst.ip in {{{' '.join(shared_cidrs)}}} and net.dst.port == 443",
+        traffic=(
+            f"net.dst.ip in {{{' '.join(shared_cidrs)}}} and net.dst.port == 443"
+            f" and net.sni.host in {email_set(user_hosts)}"
+        ),
         identity=pulumi.Output.secret(f"identity.email in {email_set(everyone)}"),
         precedence=1010,
         enabled=True,
