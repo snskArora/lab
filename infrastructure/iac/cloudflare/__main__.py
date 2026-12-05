@@ -3,14 +3,23 @@ import ipaddress
 import json
 import os
 
+import re
+
 import pulumi
 import pulumi_cloudflare as cloudflare
+import yaml
 
 RECORD_KEYS = {"name", "type", "content", "proxied"}
 ROUTE_KEYS = {"hostname", "service", "path", "httpHostHeader"}
 SERVICE_APP_KEYS = {"name", "hostname"}
 RATE_KEYS = {"hostname", "requestsPer10s"}
 REDIRECT_KEYS = {"from", "to"}
+PRIVATE_NET_KEYS = {"cidr", "comment", "adminOnly"}
+USER_KEYS = {"email", "role"}
+ROLES = ("admin", "user")
+EMAIL_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$")
+# Gitignored: who may enroll WARP devices. Copy users.example.yaml to start.
+USERS_FILE = os.environ.get("LAB_CF_USERS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "users.yaml")
 
 
 def fail(msg):
@@ -114,6 +123,69 @@ def validate_rules(zone, service_apps, rate_limits, cache_hosts, redirects):
             fail(f"hostRedirects {r}: from and to must be different lowercase hostnames inside {zone}")
 
 
+def validate_private_networks(nets):
+    """LAN ranges reachable by enrolled WARP devices through the tunnel. Keep them small: /32s, not the whole LAN."""
+    if not isinstance(nets, list):
+        fail("privateNetworks must be a list")
+    seen = []
+    for n in nets:
+        if not isinstance(n, dict):
+            fail(f"privateNetworks: each entry must be a mapping, got {n!r}")
+        unknown = set(n) - PRIVATE_NET_KEYS
+        if unknown:
+            fail(f"privateNetworks entry {n}: unknown keys {sorted(unknown)} (allowed: {sorted(PRIVATE_NET_KEYS)})")
+        if not isinstance(n.get("cidr"), str):
+            fail(f"privateNetworks entry {n}: needs a cidr")
+        if not isinstance(n.get("comment", ""), str):
+            fail(f"privateNetworks entry {n}: comment must be a string")
+        if not isinstance(n.get("adminOnly", False), bool):
+            fail(f"privateNetworks entry {n}: adminOnly must be true or false")
+        try:
+            net = ipaddress.ip_network(n["cidr"], strict=True)
+        except ValueError as e:
+            fail(f"privateNetworks entry {n}: {e}")
+        if not net.is_private:
+            fail(f"privateNetworks entry {n}: {net} is not a private range")
+        for other in seen:
+            if net.version == other.version and net.overlaps(other):
+                fail(f"privateNetworks entry {n}: {net} overlaps {other}")
+        seen.append(net)
+    if nets and all(n.get("adminOnly", False) for n in nets):
+        fail("privateNetworks: at least one entry must be open to every user (not adminOnly)")
+
+
+def load_users(path):
+    """Reads the gitignored users file. A missing file is an error, so a run elsewhere can't silently remove everyone."""
+    if not os.path.exists(path):
+        fail(f"{path} not found; copy users.example.yaml to users.yaml and list who may enroll")
+    try:
+        with open(path) as f:
+            data = yaml.safe_load(f) or {}
+    except yaml.YAMLError as e:
+        fail(f"{path}: {e}")
+    users = data.get("users") if isinstance(data, dict) else None
+    if not isinstance(users, list) or not users:
+        fail(f"{path}: needs a non-empty 'users' list")
+    seen = set()
+    for u in users:
+        if not isinstance(u, dict) or set(u) != USER_KEYS:
+            fail(f"{path}: each user needs exactly the keys {sorted(USER_KEYS)}, got {u!r}")
+        email, role = u["email"], u["role"]
+        if not isinstance(email, str) or not EMAIL_RE.match(email):
+            fail(f"{path}: {email!r} is not a lowercase email address")
+        if role not in ROLES:
+            fail(f"{path}: {email} has role {role!r} (allowed: {', '.join(ROLES)})")
+        if email in seen:
+            fail(f"{path}: {email} is listed twice")
+        seen.add(email)
+    return users
+
+
+def email_set(emails):
+    """Wirefilter set literal, e.g. {"a@x.in" "b@y.com"}."""
+    return "{" + " ".join(f'"{e}"' for e in emails) + "}"
+
+
 cfg = pulumi.Config()
 zone_name = cfg.require("zone")
 tunnel_name = cfg.require("tunnelName")
@@ -129,6 +201,9 @@ rate_limits = cfg.get_object("rateLimits") or []
 cache_hosts = cfg.get_object("cacheHosts") or []
 redirects = cfg.get_object("hostRedirects") or []
 validate_rules(zone_name, service_apps, rate_limits, cache_hosts, redirects)
+private_nets = cfg.get_object("privateNetworks") or []
+validate_private_networks(private_nets)
+users = load_users(USERS_FILE) if private_nets else []
 
 # Import mode (scripts/14-cloudflare.sh import): DNS records that already exist are adopted, unchanged.
 try:
@@ -260,6 +335,123 @@ if redirects:
             "action_parameters": {"from_value": {"status_code": 301, "target_url": {"expression": f'concat("https://{r["to"]}", http.request.uri.path)'}, "preserve_query_string": False}},
             "enabled": True,
         } for r in redirects],
+    )
+
+# Private network access: enrolled WARP devices reach these LAN addresses through the tunnel, nothing else.
+# Not a public hostname, so streaming here is not CDN traffic. Who may enroll comes from the gitignored
+# users.yaml; the emails are marked secret so they stay encrypted in the Pulumi state too.
+#   admin: every privateNetworks entry on any port, and may switch WARP modes or leave the org
+#   user:  entries without adminOnly, on 443 only (Envoy's HTTPS listener)
+if private_nets:
+    all_cidrs = [n["cidr"] for n in private_nets]
+    shared_cidrs = [n["cidr"] for n in private_nets if not n.get("adminOnly", False)]
+    admins = [u["email"] for u in users if u["role"] == "admin"]
+    everyone = [u["email"] for u in users]
+
+    for n in private_nets:
+        cloudflare.ZeroTrustTunnelCloudflaredRoute(
+            f"private-route-{n['cidr'].replace('/', '-').replace('.', '-').replace(':', '-')}",
+            account_id=account_id,
+            tunnel_id=tunnel.id,
+            network=n["cidr"],
+            comment=n.get("comment") or None,
+        )
+
+    # Account-wide singleton: the TCP/UDP proxy that private routing needs.
+    cloudflare.ZeroTrustDeviceSettings(
+        "device-settings",
+        account_id=account_id,
+        gateway_proxy_enabled=True,
+        gateway_udp_proxy_enabled=True,
+    )
+
+    # Enrollment: One-time PIN login, and a WARP app whose policy lists everyone in users.yaml.
+    otp = cloudflare.ZeroTrustAccessIdentityProvider(
+        "idp-onetimepin",
+        account_id=account_id,
+        name="One-time PIN",
+        type="onetimepin",
+        config={},
+    )
+    enroll_policy = cloudflare.ZeroTrustAccessPolicy(
+        "access-policy-warp-enroll",
+        account_id=account_id,
+        name="WARP enrollment: users.yaml",
+        decision="allow",
+        includes=pulumi.Output.secret([{"email": {"email": e}} for e in everyone]),
+    )
+    cloudflare.ZeroTrustAccessApplication(
+        "access-app-warp",
+        account_id=account_id,
+        name="Warp Login App",
+        type="warp",
+        allowed_idps=[otp.id],
+        auto_redirect_to_identity=True,
+        policies=[{"id": enroll_policy.id, "precedence": 1}],
+    )
+
+    def profile_includes(cidrs):
+        return [{"address": c, "description": next(n.get("comment") or c for n in private_nets if n["cidr"] == c)} for c in cidrs]
+
+    # Split tunnel in include mode: only these addresses go through WARP; the device's other traffic stays local.
+    # The default profile (users) gets the shared entries; admins get a custom profile with everything.
+    cloudflare.ZeroTrustDeviceDefaultProfile(
+        "device-default-profile",
+        account_id=account_id,
+        includes=profile_includes(shared_cidrs),
+        allow_mode_switch=False,
+        allowed_to_leave=True,
+        switch_locked=False,
+    )
+    if admins:
+        cloudflare.ZeroTrustDeviceCustomProfile(
+            "device-profile-admins",
+            account_id=account_id,
+            name="Admins",
+            description="users.yaml role admin: all privateNetworks",
+            match=pulumi.Output.secret(f"identity.email in {email_set(admins)}"),
+            precedence=100,
+            enabled=True,
+            includes=profile_includes(all_cidrs),
+            allow_mode_switch=True,
+            allowed_to_leave=True,
+            switch_locked=False,
+        )
+
+    # Enforcement at Cloudflare's Gateway (split tunnel lists are only client-side routing).
+    # Lower precedence runs first: admin allow, user allow, then block the rest of the routed ranges.
+    if admins:
+        cloudflare.ZeroTrustGatewayPolicy(
+            "gateway-allow-admins",
+            account_id=account_id,
+            name="Private networks: admins, any port",
+            action="allow",
+            filters=["l4"],
+            traffic=f"net.dst.ip in {{{' '.join(all_cidrs)}}}",
+            identity=pulumi.Output.secret(f"identity.email in {email_set(admins)}"),
+            precedence=1000,
+            enabled=True,
+        )
+    cloudflare.ZeroTrustGatewayPolicy(
+        "gateway-allow-users",
+        account_id=account_id,
+        name="Private networks: users, HTTPS to shared entries",
+        action="allow",
+        filters=["l4"],
+        traffic=f"net.dst.ip in {{{' '.join(shared_cidrs)}}} and net.dst.port == 443",
+        identity=pulumi.Output.secret(f"identity.email in {email_set(everyone)}"),
+        precedence=1010,
+        enabled=True,
+    )
+    cloudflare.ZeroTrustGatewayPolicy(
+        "gateway-block-private",
+        account_id=account_id,
+        name="Private networks: block everything else",
+        action="block",
+        filters=["l4"],
+        traffic=f"net.dst.ip in {{{' '.join(all_cidrs)}}}",
+        precedence=1020,
+        enabled=True,
     )
 
 pulumi.export("serviceTokens", pulumi.Output.secret(service_tokens))

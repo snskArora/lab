@@ -27,7 +27,10 @@
 # Account token (Cloudflare dashboard -> Manage Account -> Account API Tokens -> Create Token -> Custom token):
 #   Zone / DNS / Edit, Zone / Zone / Read, Zone / Zone WAF / Edit, Zone / Cache Rules / Edit and
 #   Zone / Dynamic URL Redirects / Edit on sanskararora.in; Account / Cloudflare Tunnel / Edit,
-#   Account / Access: Apps and Policies / Edit, Account / Access: Service Tokens / Edit
+#   Account / Access: Apps and Policies / Edit, Account / Access: Service Tokens / Edit,
+#   Account / Access: Organizations, Identity Providers, and Groups / Edit, Account / Zero Trust / Edit
+#
+# infrastructure/iac/cloudflare/users.yaml (gitignored): who may enroll WARP devices; see users.example.yaml
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)

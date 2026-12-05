@@ -1,0 +1,9 @@
+# Who may enroll a WARP device into the Zero Trust team. Copy to users.yaml (gitignored) and edit.
+# Emails lowercase. Roles:
+#   admin  every privateNetworks entry, any port; may switch WARP modes
+#   user   privateNetworks entries without adminOnly, HTTPS (443) only
+users:
+  - email: admin@example.com
+    role: admin
+  - email: friend@example.com
+    role: user

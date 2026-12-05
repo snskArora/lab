@@ -11,6 +11,7 @@ Python Pulumi program (uv) for the `sanskararora.in` zone: a few DNS records, th
 | A proxied CNAME `<tunnel id>.cfargotunnel.com` for each route's hostname | |
 | Access applications that only let a service token through (`serviceTokenApps`), with their tokens and policies | |
 | The rate limiting rule (`rateLimits`), cache rule (`cacheHosts`) and redirects (`hostRedirects`) | |
+| Private network access for WARP devices (`privateNetworks` + gitignored `users.yaml`): tunnel routes, One-time PIN login, the WARP enrollment app and policy, device profiles, Gateway network policies, the TCP/UDP proxy setting | |
 
 ## Files
 
@@ -34,6 +35,28 @@ Python Pulumi program (uv) for the `sanskararora.in` zone: a few DNS records, th
    Optional per route: `path` (regex) and `httpHostHeader` (Host header sent to the origin). Several routes may share a hostname with different paths; the hostname gets one CNAME.
 2. `scripts/14-cloudflare.sh preview`, read the diff.
 3. `scripts/14-cloudflare.sh up`. Pulumi shows the plan again and asks before changing anything.
+
+## Private network access (WARP)
+
+```yaml
+lab-cloudflare:privateNetworks:      # LAN addresses enrolled WARP devices reach through the tunnel
+  - cidr: 10.10.10.1/32              # Envoy; *.lab DNS already points here
+    comment: Envoy gateway (*.lab apps incl. Jellyfin), for enrolled WARP devices
+  - cidr: 10.10.10.3/32              # optional: admins only
+    comment: Postgres
+    adminOnly: true
+```
+
+Who may enroll lives in `users.yaml` next to this file, gitignored so emails stay out of this public repo (copy [users.example.yaml](users.example.yaml)). Emails are also stored as secrets in the state. With `privateNetworks` set, a missing or empty `users.yaml` stops the run instead of removing everyone.
+
+| Role | Reaches | Device profile |
+|---|---|---|
+| `admin` | every `privateNetworks` entry, any port | custom profile "Admins": all entries in the split tunnel, may switch WARP modes |
+| `user` | entries without `adminOnly`, port 443 only | default profile: shared entries only |
+
+What `up` creates: a tunnel route per entry; the Gateway TCP/UDP proxy; a One-time PIN login method; the WARP enrollment app with a policy listing every email; the default and "Admins" device profiles (split tunnel in include mode, so only these addresses go through WARP); and three Gateway network policies (admins allow, users allow on 443, block the rest of the routed ranges). The split tunnel only routes; the Gateway policies enforce. The device settings, default profile, WARP app and One-time PIN provider are account-wide: dashboard edits to them are overwritten on the next `up`, and if one already exists from the dashboard, `up` fails until it is imported or deleted.
+
+Adding or removing a person: edit `users.yaml`, `preview`, `up`. To cut off a removed person's existing device too, revoke it under Zero Trust -> My Team -> Devices.
 
 ## Access, rate limit, cache and redirects
 
