@@ -7,3 +7,4 @@ GitOps repo for the MicroK8s homelab, applied by Flux.
 - [Media](apps/homelab/media/README.md): Jellyfin on msi, videos from USB disks, Intel iGPU transcoding
 - [Cloudflare](infrastructure/iac/cloudflare/README.md): DNS records and the tunnel as code (Pulumi, Python)
 - [Local DNS for devices](runbooks/local-dns-devices.md)
+- [Media disks: add videos, checks, disk drops, recovery](runbooks/media-disks.md)
