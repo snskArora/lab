@@ -20,6 +20,10 @@ spec:
   values:
     image:
       digest: "sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7"
+    # Metrics written by the media scripts on msi (scripts/media): tainted files, scrub errors, last runs.
+    # The host's / is mounted at /host/root by the chart; the collector only reads.
+    extraArgs:
+      - --collector.textfile.directory=/host/root/var/lib/node-exporter/textfile
     podAnnotations:
       prometheus.io/scrape: "true"
       prometheus.io/port: "9100"

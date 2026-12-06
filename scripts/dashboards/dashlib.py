@@ -84,6 +84,29 @@ class Board:
         if sort: p["options"]["sortBy"] = [{"displayName": sort[0], "desc": sort[1]}]
         self._add(p)
 
+    def values_table(self, title, key, columns, w=12, h=8, desc="", gauge=None, gauge_steps=None):
+        """One row per value of the `key` label, one column per instant query, merged into one table.
+        key: (label, display name); every query must keep exactly that label (e.g. `sum by (disk) (...)`).
+        columns: ordered (expr, display name, unit). gauge: display name of a 0-100 column drawn as a bar."""
+        label, key_name = key
+        values = {f"Value #{chr(65 + i)}": name for i, (_, name, _) in enumerate(columns)}
+        org = {"excludeByName": {"Time": True}, "indexByName": {label: 0, **{v: i + 1 for i, v in enumerate(values)}},
+               "renameByName": {label: key_name, **values}}
+        overrides = []
+        for _, name, unit in columns:
+            props = [{"id": "unit", "value": unit}, {"id": "decimals", "value": 1}]
+            if name == gauge:
+                steps = gauge_steps or [{"color": "green", "value": None}, {"color": "orange", "value": 75}, {"color": "red", "value": 90}]
+                props += [{"id": "min", "value": 0}, {"id": "max", "value": 100}, {"id": "color", "value": {"mode": "thresholds"}},
+                          {"id": "thresholds", "value": {"mode": "absolute", "steps": steps}},
+                          {"id": "custom.cellOptions", "value": {"type": "gauge", "mode": "gradient", "valueDisplayMode": "text"}}]
+            overrides.append({"matcher": {"id": "byName", "options": name}, "properties": props})
+        self._add({"type": "table", "title": title, "description": desc, "datasource": DS, "gridPos": self._place(w, h),
+                   "targets": self._targets([e for e, _, _ in columns], instant=True, table=True),
+                   "transformations": [{"id": "merge", "options": {}}, {"id": "organize", "options": org}],
+                   "fieldConfig": {"defaults": {"custom": {"align": "auto", "cellOptions": {"type": "auto"}}}, "overrides": overrides},
+                   "options": {"showHeader": True, "cellHeight": "sm", "footer": {"show": False}, "sortBy": [{"displayName": key_name, "desc": False}]}})
+
     # Log panels query VictoriaLogs (LogsQL) through the victoriametrics-logs-datasource plugin. queryType:
     # statsRange = a `| stats` pipe over time, stats = the same at one instant, instant = raw log lines.
     def _logs_target(self, expr, query_type, legend="", max_lines=None):
