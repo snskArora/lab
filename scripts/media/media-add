@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Run on your workstation (sunny). Copies new videos into the media pool on msi, checks the copy against the
+# originals, records their checksums in the pool's manifest, then asks Jellyfin to scan.
+#
+#   media-add <local folder or file> "<library folder>"     e.g. media-add ~/trips/coorg "videos/2026-12 Coorg"
+#
+# Refuses to run when a primary disk is missing, when space is short, or when a file would be overwritten:
+# media is write-once here. Replacing a file is a deliberate manual step (and its manifest line must change too).
+# Set JELLYFIN_API_KEY to trigger the scan; without it, scan from the Jellyfin dashboard.
+set -euo pipefail
+
+HOST=${MEDIA_HOST:-msi@10.10.1.10}
+POOL=/srv/media/pool
+MARGIN=$((50 * 1024 ** 3))   # keep 50 GiB free beyond what is copied
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+[[ $# -eq 2 ]] || die "usage: $0 <local folder or file> \"<library folder>\""
+SRC=${1%/}; DEST=${2#/}; DEST=${DEST%/}
+[[ -e $SRC ]] || die "$SRC does not exist"
+[[ -n $DEST && $DEST != *..* ]] || die "library folder must be a relative path inside the library"
+if find "$SRC" -name $'*\n*' -o -name '*\\*' | grep -q .; then
+  die "a file name contains a newline or backslash; rename it first"
+fi
+q() { printf '%q' "$1"; }
+
+echo "==> Checking msi"
+ssh "$HOST" "test -e $POOL/.branch-t7 && test -e $POOL/.branch-990evo" ||
+  die "a primary media disk is missing on msi; not copying"
+need=$(du -sb "$SRC" | cut -f1)
+free=$(ssh "$HOST" "df -B1 --output=avail $POOL | tail -1")
+(( free > need + MARGIN )) || die "not enough space: need $((need / 1024 ** 3)) GiB + 50 GiB margin, msi has $((free / 1024 ** 3)) GiB free"
+
+ssh "$HOST" "mkdir -p $(q "$POOL/$DEST")"
+existing=$(rsync -n -rs --existing --out-format='%n' "$SRC" "$HOST:$POOL/$DEST/" | grep -v '/$' || true)
+[[ -z $existing ]] || die "these already exist on msi (media is write-once):
+$existing"
+
+echo "==> Copying"
+# -rt, not -a: files get msi's owner, which Jellyfin (uid 1000) reads; permissions normalised.
+rsync -rts --chmod=D755,F644 --partial --info=progress2 "$SRC" "$HOST:$POOL/$DEST/"
+
+echo "==> Hashing the originals"
+manifest=$(mktemp)
+trap 'rm -f "$manifest"' EXIT
+base=$(basename "$SRC")
+( cd "$(dirname "$SRC")" && find "$base" -type f -print0 | sort -z | xargs -0 sha256sum ) |
+  awk -v pre="./$DEST/" '{ print substr($0, 1, 64) "  " pre substr($0, 67) }' > "$manifest"
+
+echo "==> Checking the copy on msi against the originals"
+ssh "$HOST" "cd $POOL && sha256sum -c --quiet" < "$manifest" ||
+  die "the copy on msi does not match the originals; nothing recorded. Re-run the copy with: rsync -rts -c --chmod=D755,F644 $(q "$SRC") $(q "$HOST:$POOL/$DEST/")"
+
+ssh "$HOST" "cat >> $POOL/.manifest.sha256" < "$manifest"
+echo "    recorded $(wc -l < "$manifest") checksums"
+
+if [[ -n ${JELLYFIN_API_KEY:-} ]]; then
+  curl -fsS -X POST -H "X-Emby-Token: $JELLYFIN_API_KEY" https://jellyfin.lab.sanskararora.in/Library/Refresh &&
+    echo "==> Jellyfin scan started"
+else
+  echo "==> JELLYFIN_API_KEY not set: scan from Dashboard -> Libraries -> Scan All Libraries"
+fi
+echo "Done: $DEST (backed up to dell tonight)"

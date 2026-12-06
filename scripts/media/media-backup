@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Run as root on dell (nightly timer). Pulls the media pool from msi into dell's backup pool, then takes a
+# read-only btrfs snapshot of each backup disk. msi only lets this key read (rrsync -ro), so nothing on msi
+# can change the backup.
+#
+# Refuses to run when a backup disk or a primary disk is missing: half a pool would look like half the library
+# was deleted. --max-delete stops a run that would delete more than MAX_DELETE files (intended large deletes:
+# run once by hand with MAX_DELETE=100000 media-backup). Tainted files (both nodes' lists) are excluded, so
+# neither copied nor deleted, until you fix them.
+#
+# Snapshots only hold what was deleted or overwritten since; added files cost nothing extra. Kept: the 7 newest,
+# plus the 4 newest taken on a Sunday.
+set -euo pipefail
+
+SSH="ssh -i /root/.ssh/media_pull -o BatchMode=yes"
+MSI=msi@10.10.1.10
+POOL=/srv/backup/pool
+DISKS=(hdd1 hdd2)
+MAX_DELETE=${MAX_DELETE:-100}
+KEEP_DAILY=7
+KEEP_SUNDAYS=4
+PROMDIR=/var/lib/node-exporter/textfile
+LOCAL_TAINT=/var/lib/media-backup/tainted
+mkdir -p "$PROMDIR" "$(dirname "$LOCAL_TAINT")"
+touch "$LOCAL_TAINT"
+
+exec 9>/run/media-backup.lock
+flock -n 9 || { echo "another media-backup is running" >&2; exit 1; }
+
+for m in /srv/backup/hdd1 /srv/backup/hdd2 "$POOL"; do
+  mountpoint -q "$m" || { echo "$m not mounted" >&2; exit 1; }
+done
+for s in .branch-t7 .branch-990evo; do
+  rsync -e "$SSH" --list-only "$MSI:$s" >/dev/null ||
+    { echo "primary disk missing on msi ($s); not backing up" >&2; exit 1; }
+done
+
+# Frozen paths from both nodes, anchored at the pool root, wildcard characters escaped.
+rsync -e "$SSH" "$MSI:.tainted" /run/media-taint.msi 2>/dev/null || : > /run/media-taint.msi
+cat /run/media-taint.msi "$LOCAL_TAINT" | sed -e '/^$/d' -e 's/[][*?\\]/\\&/g' -e 's|^|/|' | sort -u \
+  > /run/media-backup.exclude
+
+set +e
+rsync -aHAX --numeric-ids --delete --max-delete="$MAX_DELETE" \
+  --exclude='/.branch-*' --exclude='/.tainted' --exclude-from=/run/media-backup.exclude \
+  -e "$SSH" "$MSI:./" "$POOL/"
+rc=$?
+set -e
+case $rc in
+  0) partial=0 ;;
+  23 | 24)
+    # 23: a file on msi could not be read (rsync then also skips every deletion); 24: a file vanished mid-run.
+    partial=1
+    echo "WARNING: some msi files were not copied (errors above); run media-verify on msi to name them" >&2 ;;
+  25) echo "stopped: more than $MAX_DELETE deletions pending; if intended, run once with MAX_DELETE=<n>" >&2; exit 25 ;;
+  *) exit "$rc" ;;
+esac
+
+ts=$(date +%F_%H%M)
+for b in "${DISKS[@]}"; do
+  snaps=/srv/backup/$b/snaps
+  btrfs subvolume snapshot -r "/srv/backup/$b/data" "$snaps/$ts" >/dev/null
+  mapfile -t all < <(ls -1 "$snaps" | sort -r)
+  keep=" "; sundays=0
+  for i in "${!all[@]}"; do
+    s=${all[$i]}
+    if (( i < KEEP_DAILY )); then
+      keep+="$s "
+    elif (( sundays < KEEP_SUNDAYS )) && [[ $(date -d "${s%%_*}" +%u 2>/dev/null) == 7 ]]; then
+      keep+="$s "; sundays=$((sundays + 1))
+    fi
+  done
+  for s in "${all[@]}"; do
+    [[ $keep == *" $s "* ]] || btrfs subvolume delete "$snaps/$s" >/dev/null
+  done
+done
+
+{ echo "media_backup_last_success_timestamp_seconds $(date +%s)"
+  echo "media_backup_partial $partial"; } > "$PROMDIR/media_backup.prom.tmp"
+mv "$PROMDIR/media_backup.prom.tmp" "$PROMDIR/media_backup.prom"
+echo "backup done ($ts), partial=$partial"

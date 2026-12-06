@@ -1,0 +1,8 @@
+[Unit]
+Description=btrfs scrub of the media disks (msi and dell)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/media-scrub
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,3 @@
+# dell: the 2.5" HDDs may be SMR (hdd1 is). While an SMR disk reorganises its shingled zones it can stop
+# answering for well over the default 30 s; give it 180 s before the kernel resets the USB device.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", ENV{ID_BUS}=="usb", ATTR{queue/rotational}=="1", RUN+="/bin/sh -c 'echo 180 > /sys/block/%k/device/timeout'"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Pull the Jellyfin media pool from msi into /srv/backup/pool (dell)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/media-backup
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the media pool against its checksum manifest (msi and dell)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/media-verify
+Nice=10
+IOSchedulingClass=idle

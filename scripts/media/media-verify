@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Run as root on msi and on dell (weekly timer). Checks every file in the pool against the manifest written by
+# media-add. A file whose content changed, or that btrfs refuses to read (checksum error), is added to the taint
+# list. Tainted files are frozen by media-backup (neither copied nor deleted) until you fix them and delete the line.
+set -uo pipefail
+
+case "$(hostname -s)" in
+  msi)  POOL=/srv/media/pool;  TAINT=/srv/media/pool/.tainted
+        need_present=(/srv/media/pool/.branch-t7 /srv/media/pool/.branch-990evo) ;;
+  dell) POOL=/srv/backup/pool; TAINT=/var/lib/media-backup/tainted
+        need_present=(/srv/backup/hdd1/data /srv/backup/hdd2/data) ;;
+  *) echo "run on msi or dell" >&2; exit 1 ;;
+esac
+PROMDIR=/var/lib/node-exporter/textfile
+mkdir -p "$PROMDIR" "$(dirname "$TAINT")"
+
+mountpoint -q "$POOL" || { echo "$POOL not mounted" >&2; exit 1; }
+for p in "${need_present[@]}"; do
+  [[ -e $p ]] || { echo "$p missing: a disk is not mounted; a check now would skip its files" >&2; exit 1; }
+done
+[[ -s $POOL/.manifest.sha256 ]] || { echo "$POOL/.manifest.sha256 missing or empty" >&2; exit 1; }
+
+cd "$POOL" || exit 1
+# --ignore-missing: deleted files, and files not yet backed up (on dell), are not errors.
+# Only failures are printed, as "./path: FAILED" or "./path: FAILED open or read".
+found=$(sha256sum -c --quiet --ignore-missing .manifest.sha256 2>/dev/null | sed -n 's|^\./\(.*\): FAILED.*$|\1|p')
+if [[ -n $found ]]; then
+  printf '%s\n' "$found" >> "$TAINT"
+  echo "TAINTED (content no longer matches the original, or unreadable):" >&2
+  printf '    %s\n' "$found" >&2
+fi
+touch "$TAINT"
+sort -u -o "$TAINT" "$TAINT"
+
+{ echo "media_tainted_files $(wc -l < "$TAINT")"
+  echo "media_verify_last_run_timestamp_seconds $(date +%s)"; } > "$PROMDIR/media_verify.prom.tmp"
+mv "$PROMDIR/media_verify.prom.tmp" "$PROMDIR/media_verify.prom"
+[[ -z $found ]]

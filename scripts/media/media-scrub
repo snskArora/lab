@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run as root on msi and on dell (monthly timer). btrfs scrub reads every block and checks it; metadata is
+# stored twice (dup), so damaged metadata is repaired from the second copy. Damaged file data is only reported:
+# media-verify names the files, and the fix is a copy from the other node.
+set -uo pipefail
+
+case "$(hostname -s)" in
+  msi)  DISKS=(/srv/media/t7 /srv/media/990evo) ;;
+  dell) DISKS=(/srv/backup/hdd1 /srv/backup/hdd2) ;;
+  *) echo "run on msi or dell" >&2; exit 1 ;;
+esac
+PROMDIR=/var/lib/node-exporter/textfile
+mkdir -p "$PROMDIR"
+
+rc=0
+tmp=$PROMDIR/media_scrub.prom.tmp
+: > "$tmp"
+for d in "${DISKS[@]}"; do
+  name=$(basename "$d")
+  if ! mountpoint -q "$d"; then
+    echo "$d not mounted" >&2
+    echo "media_btrfs_errors{disk=\"$name\"} -1" >> "$tmp"
+    rc=1
+    continue
+  fi
+  btrfs scrub start -B "$d" || rc=1
+  # every error counter since the filesystem was created; non-zero means look at journalctl -k | grep -i btrfs
+  errors=$(btrfs device stats "$d" | awk '{ s += $2 } END { print s + 0 }')
+  echo "media_btrfs_errors{disk=\"$name\"} $errors" >> "$tmp"
+  (( errors == 0 )) || rc=1
+done
+echo "media_scrub_last_run_timestamp_seconds $(date +%s)" >> "$tmp"
+mv "$tmp" "$PROMDIR/media_scrub.prom"
+exit $rc
