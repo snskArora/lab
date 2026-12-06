@@ -72,19 +72,21 @@ spec:
         enabled: true
         size: 20Gi
         storageClass: local-path
-    # One read-only mount per served folder, at the same path relative to the disk.
-    # `Directory` means the pod will not start when the disk is not mounted.
+    # One read-only mount per served folder. The host side is the mergerfs pool (T7 + NVMe, scripts/media/README.md);
+    # the pod side keeps the old /media/t7/... paths so Jellyfin's libraries, metadata and watch history stay as they are.
+    # `Directory` means the pod will not start when the pool is not mounted: the pool only mounts with both disks present,
+    # and its unmounted mountpoint is empty and immutable.
     volumes:
       - name: t7-mvs
-        hostPath: { path: /srv/media/t7/mvs, type: Directory }
+        hostPath: { path: /srv/media/pool/mvs, type: Directory }
       - name: t7-wbs
-        hostPath: { path: /srv/media/t7/wbs, type: Directory }
+        hostPath: { path: /srv/media/pool/wbs, type: Directory }
       - name: t7-videos
-        hostPath: { path: /srv/media/t7/videos, type: Directory }
+        hostPath: { path: /srv/media/pool/videos, type: Directory }
       - name: t7-anime
-        hostPath: { path: /srv/media/t7/Anime, type: Directory }
+        hostPath: { path: /srv/media/pool/Anime, type: Directory }
       - name: t7-locker
-        hostPath: { path: "/srv/media/t7/prog/PageMaker 7.0/Locker", type: Directory }
+        hostPath: { path: "/srv/media/pool/prog/PageMaker 7.0/Locker", type: Directory }
     volumeMounts:
       - { name: t7-mvs, mountPath: /media/t7/mvs, readOnly: true }
       - { name: t7-wbs, mountPath: /media/t7/wbs, readOnly: true }
