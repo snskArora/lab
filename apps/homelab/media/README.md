@@ -5,7 +5,7 @@ Jellyfin 12.4 (official chart 3.7.0) in namespace `media`, deployed by Flux from
 | Piece | Setup |
 |---|---|
 | UI | https://jellyfin.lab.sanskararora.in on the home network (shared Envoy, wildcard cert, local DNS from k8s-gateway). Jellyfin's own users. No outside access yet |
-| Videos | USB disks mounted on msi at `/srv/media/<disk>` (owned by `msi`, read-write) by [`scripts/15-media-disks.sh`](../../../scripts/15-media-disks.sh). Now: `t7` (Samsung T7 SSD, ext4), checked before mounting and read-only on file system errors. `hdd1` (NTFS, SMR) is retired until repaired. NTFS disks also get `media-mount-fallback@<disk>.service`, which mounts a dirty volume read-only. Only the served folders (`volumes` in `helmrelease.yaml`) reach the pod, each read-only at the same path under `/media/<disk>/` |
+| Videos | Two 1 TB USB SSDs on msi, btrfs each, mounted from `/etc/fstab` by UUID: Samsung T7 at `/srv/media/t7` and a Samsung 990 EVO in a USB enclosure at `/srv/media/990evo`. mergerfs merges their `data` subvolumes into `/srv/media/pool` (about 1.8 TiB), which only mounts when both disks are there. New titles land on the emptier disk and stay together. Only the served folders (`volumes` in `helmrelease.yaml`) reach the pod, read-only, at the old `/media/t7/<folder>` paths so libraries and watch history carried over. Checksums, weekly checks and the add-files script: [`scripts/media`](../../../scripts/media/README.md). `scripts/15-media-disks.sh` predates the pool: do not `--apply` it until it is updated |
 | Transcoding | msi's Intel iGPU (Quick Sync), handed to the pod by the Intel GPU device plugin ([`infrastructure/controllers/intel-gpu-plugin.yaml`](../../../infrastructure/controllers/intel-gpu-plugin.yaml)) as `gpu.intel.com/i915: 1` |
 | Data | `jellyfin-config` (10Gi: settings, users, SQLite database, artwork) and `jellyfin-cache` (20Gi: transcode scratch, image cache) on local-path on msi. Not backed up |
 | Pod | Pinned to msi, runs as uid 1000, `Recreate` on upgrade (never two pods on one database). CPU limit 4, memory limit 4Gi |
@@ -23,7 +23,7 @@ Jellyfin 12.4 (official chart 3.7.0) in namespace `media`, deployed by Flux from
    kubectl -n media get pods
    kubectl -n media exec deploy/jellyfin -- ls -l /dev/dri                                # which renderD* the pod got
    ```
-3. Open https://jellyfin.lab.sanskararora.in and run the wizard: admin user, then libraries on the served folders (the `mountPath`s in `helmrelease.yaml`). Turn on "Real time monitoring" in each library so new files show up without a scan.
+3. Open https://jellyfin.lab.sanskararora.in and run the wizard: admin user, then libraries on the served folders (the `mountPath`s in `helmrelease.yaml`). Leave "Real time monitoring" off and remove the triggers of Scheduled Tasks -> Scan Media Library: a scan while a disk is missing would drop its titles. `media-add` starts a scan after each add.
 4. Dashboard → Playback → Transcoding:
    - Hardware acceleration: Intel QuickSync (QSV); device: the `renderD*` from step 2.
    - Hardware decoding: H264, HEVC, HEVC 10bit, VP9, AV1.
@@ -40,67 +40,58 @@ Jellyfin 12.4 (official chart 3.7.0) in namespace `media`, deployed by Flux from
 
 ### Add videos
 
-From any machine with SSH access to msi:
+From sunny, with [`media-add`](../../../scripts/media/media-add) installed (see [`scripts/media`](../../../scripts/media/README.md)):
 
 ```bash
-rsync -rt --progress <files> msi@10.10.1.10:/srv/media/t7/<folder>/
+media-add ~/trips/coorg "videos/2026-12 Coorg"
 ```
 
-- `-rt`, not `-a`: new files get msi's normal owner and permissions, which Jellyfin can read. Permissions copied from elsewhere might not be.
-- Jellyfin picks new files up through real-time monitoring; otherwise Dashboard → Libraries → Scan All Libraries.
+It checks both disks and the free space, copies, verifies the copy against the originals, records the checksums and starts a Jellyfin scan. Why not a plain copy, and how to register files that arrived another way: [`scripts/media/README.md`](../../../scripts/media/README.md#why-media-add-not-a-plain-copy).
 
-### Unplug the disk safely
+### Unplug the disks safely
 
 ```bash
 flux suspend helmrelease jellyfin -n media
 kubectl -n media scale deploy/jellyfin --replicas=0
-# on msi
-sudo umount /srv/media/t7
+# on msi: the pool first, it holds both disks
+sudo umount /srv/media/pool && sudo umount /srv/media/t7 /srv/media/990evo
 ```
 
-Back: plug in, `sudo systemctl start srv-media-t7.mount` on msi, `kubectl -n media scale deploy/jellyfin --replicas=1`, `flux resume helmrelease jellyfin -n media`.
+Back: plug in; on msi `sudo mount /srv/media/t7 && sudo mount /srv/media/990evo && sudo mount /srv/media/pool`; then `kubectl -n media scale deploy/jellyfin --replicas=1` and `flux resume helmrelease jellyfin -n media`.
 
-Mount through `systemctl start srv-media-<disk>.mount`, not plain `mount`: only systemd runs the ext4 check first (and the NTFS read-only fallback).
+### A disk missing after a reboot or a loose cable
 
-### Disk missing after a reboot or a loose cable
+- After a reboot with a disk missing, the pool does not mount and the pod stays in `ContainerCreating` with a hostPath "is not a directory" event: by design, so Jellyfin never scans a half library and drops titles.
+- A disk that drops while running leaves the pool mounted with half the titles; `media-add` refuses to copy. On msi, after plugging it back in: `sudo umount -l /srv/media/<disk> && sudo mount /srv/media/<disk>`, then `ls /srv/media/pool/.branch-t7 /srv/media/pool/.branch-990evo`. The pod sees the disk again without a restart. Do not run a library scan while a disk is missing.
+- If the pool itself had to be remounted, restart the pod: `kubectl -n media delete pod -l app.kubernetes.io/name=jellyfin`.
 
-- The pod stays in `ContainerCreating` with a hostPath "is not a directory" event: by design, so Jellyfin never scans empty folders and drops the library.
-- On msi: plug in, `sudo systemctl start srv-media-t7.mount`, then `kubectl -n media delete pod -l app.kubernetes.io/name=jellyfin`.
-- If the disk dropped while Jellyfin was running, do the same; the pod keeps the dead mount until it restarts. Do not run a library scan while the disk is missing.
+### A disk mounted read-only, or btrfs reports errors
 
-### Disk mounted read-only, or ext4 will not mount
+btrfs switches a filesystem to read-only when it hits an error it cannot fix: `findmnt /srv/media/t7` (or `990evo`) shows `ro`, or `media-scrub` / `btrfs device stats` count errors. First rule out a USB drop or a failing disk: `sudo dmesg -T | grep -iE 'btrfs|uas|reset|I/O error' | tail -40`. With I/O errors, copy off what matters before anything else.
 
-The board's "Mounted read-only" tile is red and `findmnt /srv/media/t7` shows `ro`, or the mount fails its check. First rule out a USB drop or a failing disk: `sudo dmesg -T | tail -40`. With I/O errors, copy off what matters before any repair.
-
-Stop Jellyfin first, because its pod keeps the filesystem alive even after the host unmounts it. A repair must never touch a disk the kernel still has mounted.
+Stop Jellyfin first, because its pod keeps the filesystem alive even after the host unmounts it. A check must never run on a disk the kernel still has mounted.
 
 ```bash
 # sunny
 flux suspend helmrelease jellyfin -n media
 kubectl -n media scale deploy/jellyfin --replicas=0
 kubectl -n media get pods            # wait until the Jellyfin pod is gone
-# msi
-findmnt /srv/media/t7 && sudo umount /srv/media/t7
-sudo e2fsck -fn /dev/disk/by-uuid/<uuid>     # check only, changes nothing
-sudo e2fsck -f /dev/disk/by-uuid/<uuid>      # repair, asks before each fix
-sudo systemctl reset-failed srv-media-t7.mount
-sudo systemctl start srv-media-t7.mount
-findmnt /srv/media/t7                # rw
+# msi (<disk> is t7 or 990evo; the UUIDs are in /etc/fstab)
+sudo umount /srv/media/pool; sudo umount /srv/media/<disk>
+sudo btrfs check --readonly /dev/disk/by-uuid/<uuid>     # changes nothing; read its report before any repair
+sudo mount /srv/media/<disk> && sudo btrfs scrub start -B /srv/media/<disk>
+sudo btrfs device stats /srv/media/<disk>                # all 0 once healthy; reset with -z after a fix
+sudo mount /srv/media/pool
 # sunny
 kubectl -n media scale deploy/jellyfin --replicas=1
 flux resume helmrelease jellyfin -n media
 ```
 
-### NTFS disk is dirty (hdd1, if it comes back)
+Never run `btrfs check --repair` without a copy of the data elsewhere: it can make things worse. A file that `media-verify` lists as tainted is restored from a copy, not repaired in place.
 
-ntfs3 refuses read-write on a dirty volume (a drop while mounted, or Windows Fast Startup / hibernation), and the fallback mounts it read-only (`journalctl -t media-disks`). Stop Jellyfin and unmount as above. Back up anything irreplaceable, then repair with `chkdsk X: /f` on Windows; it is the only full NTFS check. `ntfsfix -d` (package `ntfs-3g`) is the fallback: it clears the flag, empties the journal, and can overwrite the backup records (`$MFTMirr`). Its `-n` dry run changes nothing, so it ends in `Remount failed` whenever those records differ. Then start the disk's mount unit with `systemctl`.
+### Grow the pool
 
-### Add the second disk
-
-1. Plug it in; on msi `sudo blkid` gives its UUID.
-2. In `scripts/15-media-disks.sh`: add `"<disk>=ext4:<UUID>"` (or `ntfs:`) to `DISKS` and its folders to `SERVED`. Run the plan, then `--apply`.
-3. In `helmrelease.yaml`: one `hostPath` volume and one read-only mount at `/media/<disk>/<folder>` per folder. Push.
-4. Add the folders to libraries in Jellyfin.
+Keep the library under about 1.5 TiB so a future 2 x 1 TB backup with snapshots still fits. Past that: replace one disk with a bigger one (add the new disk as a branch, copy the old branch's `data` over, remove the old one) or add a third branch, and grow the backup the same way.
 
 ### Resize
 
@@ -112,7 +103,7 @@ Bump the chart `version` and the image `tag@digest` together. `Recreate` means a
 
 ## Known gaps
 
-- Home network only; outside access is a later phase.
-- No backup of the config volume or the videos; no RAID.
+- Outside access only for enrolled Cloudflare WARP devices ([`infrastructure/iac/cloudflare`](../../../infrastructure/iac/cloudflare/README.md)).
+- No backup of the config volume or the videos yet: one copy of everything. `media-verify` detects a damaged file but nothing can repair it. The backup design (nightly pull, snapshots, taint lists) is in [`scripts/media`](../../../scripts/media/README.md) and needs a backup host.
 - Jellyfin exports no session or transcode metrics; the board reads playback from the logs.
 - House devices reach the cluster over the Pi's Wi-Fi link, which caps total streaming bandwidth.

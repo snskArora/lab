@@ -18,6 +18,33 @@ Until the backup exists there is one copy of everything: `media-verify` detects 
 
 Metrics go to `/var/lib/node-exporter/textfile/*.prom` for node-exporter's textfile collector.
 
+## Why `media-add`, not a plain copy
+
+A plain copy into the pool works: mergerfs places the file and Jellyfin can play it after a scan. What it skips:
+
+| | Plain copy | `media-add` |
+|---|---|---|
+| Shows up in Jellyfin | only after Scan All Libraries (real-time monitoring and the scheduled scan are off) | scan started through the API |
+| Readable by Jellyfin (uid 1000) | not when copied as root (`sudo cp`, a root file manager) | owned by `msi`, dirs 755, files 644 |
+| Copy proven identical to the original | no: btrfs checksums whatever bytes arrive, so a file damaged on the way in (cable, USB bridge, RAM) looks healthy | checked against hashes of the originals before anything is recorded |
+| Checked weekly by `media-verify` | no: not in `.manifest.sha256`, so a later change goes unnoticed; btrfs only catches it once unreadable | yes |
+| Future backup verifiable against the original | no | yes, same manifest |
+| Both disks present, enough space, no overwrite | not checked; with a disk missing the copy lands on the other one | refuses to copy |
+
+Media is write-once here: `media-add` never overwrites. Replacing a file is a deliberate manual step, and its manifest line must change with it.
+
+## Files added another way
+
+For files that arrive by another route (phone app, file manager), register them afterwards on msi. The hashes come from the copy as it is now, so this cannot catch a bad copy, but `media-verify` covers the files from then on:
+
+```bash
+cd /srv/media/pool
+sudo chown -R msi:msi "videos/<folder>" && chmod -R u=rwX,go=rX "videos/<folder>"
+find "videos/<folder>" -type f -print0 | sort -z | xargs -0 sha256sum | sed 's|  |  ./|' >> .manifest.sha256
+```
+
+Then Dashboard -> Libraries -> Scan All Libraries in Jellyfin.
+
 ## Install
 
 ```bash
