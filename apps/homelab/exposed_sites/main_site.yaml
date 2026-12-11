@@ -20,4 +20,4 @@ spec:
   values:
     image:
       repository: ghcr.io/snskarora/my_site/main_site
-      tag: "20261211174630-6052dc6" # {"$imagepolicy": "flux-system:main-site:tag"}
+      tag: "20261211182009-fa469f0" # {"$imagepolicy": "flux-system:main-site:tag"}
