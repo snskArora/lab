@@ -20,4 +20,4 @@ spec:
   values:
     image:
       repository: ghcr.io/snskarora/my_site/notes_site
-      tag: "20261211190747-ceb0e9d" # {"$imagepolicy": "flux-system:notes-site:tag"}
+      tag: "20261211192738-ceb0e9d" # {"$imagepolicy": "flux-system:notes-site:tag"}
