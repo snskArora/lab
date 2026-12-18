@@ -30,7 +30,7 @@ flock -n 9 || { echo "another media-backup is running" >&2; exit 1; }
 for m in /srv/backup/hdd1 /srv/backup/hdd2 "$POOL"; do
   mountpoint -q "$m" || { echo "$m not mounted" >&2; exit 1; }
 done
-for s in .branch-t7 .branch-990evo; do
+for s in .branch-t7 .branch-990evo .branch-wdblue_1t; do
   rsync -e "$SSH" --list-only "$MSI:$s" >/dev/null ||
     { echo "primary disk missing on msi ($s); not backing up" >&2; exit 1; }
 done

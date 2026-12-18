@@ -1,10 +1,10 @@
 # Media storage scripts
 
-Jellyfin's videos live on two pools of two 1 TB disks each. Setup and recovery steps: [apps/homelab/media/README.md](../../apps/homelab/media/README.md).
+Jellyfin's videos live on a primary pool of three 1 TB disks; the backup pool (two 1 TB disks) is not set up yet. Setup and recovery steps: [apps/homelab/media/README.md](../../apps/homelab/media/README.md).
 
 | Pool | Node | Disks | Path |
 |---|---|---|---|
-| Primary (Jellyfin reads it) | msi | T7 (`/srv/media/t7`) + Samsung 990 EVO in a USB enclosure (`/srv/media/990evo`), btrfs each (fstab by UUID), merged by mergerfs | `/srv/media/pool` |
+| Primary (Jellyfin reads it) | msi | T7 (`/srv/media/t7`) + Samsung 990 EVO in a USB enclosure (`/srv/media/990evo`) + WD Blue 2.5" HDD (`/srv/media/wdblue_1t`, optional at boot), btrfs each (fstab by UUID), merged by mergerfs | `/srv/media/pool` |
 | Backup (nightly pull + snapshots) | not set up yet | two 2.5" HDDs, btrfs each, merged by mergerfs | `/srv/backup/pool` |
 
 Until the backup exists there is one copy of everything: `media-verify` detects a damaged file but nothing can repair it. Adding the backup later changes nothing on msi or in Jellyfin: a host with `/srv/backup/{hdd1,hdd2,pool}`, the read-only key in msi's `authorized_keys`, and `media-backup` (which still names dell in its `case`; set the new host there). Keep the library under about 1.5 TiB so a 2 x 1 TB backup with snapshots fits.
@@ -29,7 +29,7 @@ A plain copy into the pool works: mergerfs places the file and Jellyfin can play
 | Copy proven identical to the original | no: btrfs checksums whatever bytes arrive, so a file damaged on the way in (cable, USB bridge, RAM) looks healthy | checked against hashes of the originals before anything is recorded |
 | Checked weekly by `media-verify` | no: not in `.manifest.sha256`, so a later change goes unnoticed; btrfs only catches it once unreadable | yes |
 | Future backup verifiable against the original | no | yes, same manifest |
-| Both disks present, enough space, no overwrite | not checked; with a disk missing the copy lands on the other one | refuses to copy |
+| All disks present, enough space, no overwrite | not checked; with a disk missing the copy lands on another one | refuses to copy |
 
 Media is write-once here: `media-add` never overwrites. Replacing a file is a deliberate manual step, and its manifest line must change with it.
 

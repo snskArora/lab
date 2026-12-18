@@ -24,7 +24,7 @@ fi
 q() { printf '%q' "$1"; }
 
 echo "==> Checking msi"
-ssh "$HOST" "test -e $POOL/.branch-t7 && test -e $POOL/.branch-990evo" ||
+ssh "$HOST" "test -e $POOL/.branch-t7 && test -e $POOL/.branch-990evo && test -e $POOL/.branch-wdblue_1t" ||
   die "a primary media disk is missing on msi; not copying"
 need=$(du -sb "$SRC" | cut -f1)
 free=$(ssh "$HOST" "df -B1 --output=avail $POOL | tail -1")

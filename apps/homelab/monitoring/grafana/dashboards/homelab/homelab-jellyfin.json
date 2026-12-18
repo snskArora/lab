@@ -327,7 +327,7 @@
     {
       "type": "stat",
       "title": "Media pool free",
-      "description": "Free space in /srv/media/pool (T7 + 990 EVO). One disk may be fuller than the other: new titles go to the emptier one. Per disk: Media disks row.",
+      "description": "Free space in /srv/media/pool (T7 + 990 EVO + WD Blue HDD). New files go to the emptiest disk, so the disks fill evenly. Per disk: Media disks row.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -940,8 +940,8 @@
     },
     {
       "type": "stat",
-      "title": "Media mounts OK (of 3)",
-      "description": "T7, 990 EVO and the mergerfs pool, each mounted and readable. Below 3: a disk dropped or the pool did not mount (after a reboot with a disk missing Jellyfin waits in ContainerCreating). Fix: runbooks/media-disks.md.",
+      "title": "Media mounts OK (of 4)",
+      "description": "T7, 990 EVO, the WD Blue HDD (wdblue_1t) and the mergerfs pool, each mounted and readable. Below 4: a disk dropped or the pool did not mount. The HDD is optional at boot: without it the pool mounts and only its titles are missing. Without the T7 or the 990 EVO the pool does not mount and Jellyfin waits in ContainerCreating. Fix: runbooks/media-disks.md.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -959,7 +959,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "count(node_filesystem_device_error{node=\"msi\", mountpoint=~\"/srv/media/(t7|990evo|pool)\"} == 0) or vector(0)",
+          "expr": "count(node_filesystem_device_error{node=\"msi\", mountpoint=~\"/srv/media/(t7|990evo|wdblue_1t|pool)\"} == 0) or vector(0)",
           "legendFormat": "__auto",
           "range": false,
           "instant": true
@@ -977,7 +977,7 @@
               },
               {
                 "color": "green",
-                "value": 3
+                "value": 4
               }
             ]
           },
@@ -1142,7 +1142,7 @@
     {
       "type": "stat",
       "title": "btrfs errors (last scrub)",
-      "description": "Error counters of both disks after the monthly scrub (media-scrub, first Saturday). Not 0: sudo btrfs device stats /srv/media/t7 /srv/media/990evo.",
+      "description": "Error counters of the three disks after the monthly scrub (media-scrub, first Saturday). Not 0: sudo btrfs device stats /srv/media/t7 /srv/media/990evo /srv/media/wdblue_1t.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1341,7 +1341,7 @@
     {
       "type": "table",
       "title": "Space by disk",
-      "description": "pool = both disks together; that is what Jellyfin and media-add see. Keep the pool under about 80% so a future backup with snapshots fits. A disk can be fuller than the other: new titles go to the emptier one.",
+      "description": "pool = the three disks together; that is what Jellyfin and media-add see. Keep the pool under about 80% so a future backup with snapshots fits. New files go to the emptiest disk (mergerfs mfs), so a title can be spread over several disks.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1566,7 +1566,7 @@
     {
       "type": "timeseries",
       "title": "USB disk throughput",
-      "description": "sdX names follow plug-in order; the model (from udev) tells the T7 from the 990 EVO's enclosure.",
+      "description": "sdX names follow plug-in order; the model (from udev) tells the T7, the 990 EVO's enclosure and the WD Blue HDD's enclosure apart.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

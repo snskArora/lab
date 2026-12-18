@@ -5,7 +5,7 @@
 set -uo pipefail
 
 case "$(hostname -s)" in
-  msi)  DISKS=(/srv/media/t7 /srv/media/990evo) ;;
+  msi)  DISKS=(/srv/media/t7 /srv/media/990evo /srv/media/wdblue_1t) ;;
   dell) DISKS=(/srv/backup/hdd1 /srv/backup/hdd2) ;;
   *) echo "run on msi or dell" >&2; exit 1 ;;
 esac

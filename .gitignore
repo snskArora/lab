@@ -4,3 +4,4 @@ todo.md
 passwords.json*
 media.md
 infrastructure/iac/cloudflare/users.yaml
+__pycache__

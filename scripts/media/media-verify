@@ -6,7 +6,7 @@ set -uo pipefail
 
 case "$(hostname -s)" in
   msi)  POOL=/srv/media/pool;  TAINT=/srv/media/pool/.tainted
-        need_present=(/srv/media/pool/.branch-t7 /srv/media/pool/.branch-990evo) ;;
+        need_present=(/srv/media/pool/.branch-t7 /srv/media/pool/.branch-990evo /srv/media/pool/.branch-wdblue_1t) ;;
   dell) POOL=/srv/backup/pool; TAINT=/var/lib/media-backup/tainted
         need_present=(/srv/backup/hdd1/data /srv/backup/hdd2/data) ;;
   *) echo "run on msi or dell" >&2; exit 1 ;;

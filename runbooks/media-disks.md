@@ -8,8 +8,9 @@ Everything you do with the video disks, with every command and flag explained wh
 |---|---|
 | Samsung T7 (1 TB SSD, USB) | btrfs, `UUID=902697a2-7d43-410b-beea-86870d4b0fe5`, mounted at `/srv/media/t7`, videos in `/srv/media/t7/data` |
 | Samsung 990 EVO (1 TB NVMe in a USB enclosure with a Realtek bridge) | btrfs, `UUID=bf48224e-b79e-48fb-acbf-ff0b13fadb19`, mounted at `/srv/media/990evo`, videos in `/srv/media/990evo/data` |
-| The pool Jellyfin reads | `/srv/media/pool`: mergerfs shows both `data` folders as one folder (about 1.8 TiB). It only mounts when both disks are mounted |
-| Disk markers | `/srv/media/pool/.branch-t7` (lives on the T7) and `/srv/media/pool/.branch-990evo` (lives on the 990 EVO). If one is missing from the pool, that disk is missing; the scripts refuse to run |
+| WD Blue (1 TB 2.5" HDD in a USB enclosure; the old hdd1, wiped 2026-12-18) | btrfs, `UUID=4e84b0c5-a283-4706-9f6c-80be09a7c17a`, mounted at `/srv/media/wdblue_1t`, videos in `/srv/media/wdblue_1t/data` |
+| The pool Jellyfin reads | `/srv/media/pool`: mergerfs shows the three `data` folders as one folder (about 2.7 TiB). It only mounts when the T7 and the 990 EVO are mounted. The HDD is optional: without it the pool mounts and only the HDD's titles are missing |
+| Disk markers | `/srv/media/pool/.branch-t7` (lives on the T7), `/srv/media/pool/.branch-990evo` (lives on the 990 EVO) and `/srv/media/pool/.branch-wdblue_1t` (lives on the HDD). If one is missing from the pool, that disk is missing; the scripts refuse to run |
 | Checksums of every video | `/srv/media/pool/.manifest.sha256`, one line per file: `<sha256>  ./<path>`. Written by `media-add` |
 | Files that failed the weekly check | `/srv/media/pool/.tainted`, one path per line. Written by `media-verify` |
 | Mount configuration | `/etc/fstab` on msi. Earlier versions: `/etc/fstab.pre-*` |
@@ -29,10 +30,10 @@ There is **one copy** of every video until a backup host exists. The weekly chec
 
 ```bash
 # msi
-findmnt -t btrfs,fuse.mergerfs | grep /srv/media     # ✅ 3 lines: /srv/media/t7, /srv/media/990evo, /srv/media/pool
-ls /srv/media/pool/.branch-t7 /srv/media/pool/.branch-990evo   # ✅ both names printed, no "No such file"
+findmnt -t btrfs,fuse.mergerfs | grep /srv/media     # ✅ 4 lines: /srv/media/t7, /srv/media/990evo, /srv/media/wdblue_1t, /srv/media/pool
+ls /srv/media/pool/.branch-t7 /srv/media/pool/.branch-990evo /srv/media/pool/.branch-wdblue_1t   # ✅ all three names printed, no "No such file"
 df -h /srv/media/pool                                 # ✅ Use% under about 80%
-sudo btrfs device stats /srv/media/t7 /srv/media/990evo | grep -v ' 0$'   # ✅ prints nothing
+sudo btrfs device stats /srv/media/t7 /srv/media/990evo /srv/media/wdblue_1t | grep -v ' 0$'   # ✅ prints nothing
 cat /srv/media/pool/.tainted                          # ✅ prints nothing
 systemctl list-timers 'media-*'                       # ✅ media-verify.timer and media-scrub.timer with a NEXT date
 journalctl -u media-verify -u media-scrub -n 20 --no-pager
@@ -42,7 +43,7 @@ kubectl -n media get pods -o wide                     # ✅ one jellyfin pod, Ru
 
 What each does:
 
-- `findmnt` lists mounted filesystems. `-t btrfs,fuse.mergerfs` shows only those two types (the two disks are btrfs, the pool is `fuse.mergerfs`). `| grep /srv/media` keeps only lines containing `/srv/media`.
+- `findmnt` lists mounted filesystems. `-t btrfs,fuse.mergerfs` shows only those two types (the three disks are btrfs, the pool is `fuse.mergerfs`). `| grep /srv/media` keeps only lines containing `/srv/media`.
 - `ls <file> <file>` prints the names if the files exist, or `No such file or directory` for each missing one. A missing marker means that disk is not part of the pool right now.
 - `df` shows size, used, available and use% of a filesystem. `-h` prints sizes like `931G` instead of block counts.
 - `btrfs device stats <mount>` prints five error counters per disk (`write_io_errs`, `read_io_errs`, `flush_io_errs`, `corruption_errs`, `generation_errs`), counted since the filesystem was created or last reset. `grep -v ' 0$'` hides every line ending in ` 0`, so only non-zero counters are printed.
@@ -56,7 +57,7 @@ What each does:
 | Timer | When | What it does | Output |
 |---|---|---|---|
 | `media-verify.timer` | Sundays 11:00 | Runs `media-verify`: recomputes the SHA-256 of every file in `.manifest.sha256` and compares. Takes about 40 min | Mismatching or unreadable files appended to `.tainted`; metrics in `/var/lib/node-exporter/textfile/media_verify.prom` |
-| `media-scrub.timer` | First Saturday of the month, 11:00 | Runs `media-scrub`: `btrfs scrub` of both disks, then their error counters | Metrics in `/var/lib/node-exporter/textfile/media_scrub.prom` |
+| `media-scrub.timer` | First Saturday of the month, 11:00 | Runs `media-scrub`: `btrfs scrub` of the three disks, then their error counters | Metrics in `/var/lib/node-exporter/textfile/media_scrub.prom` |
 
 `Persistent=true` in both timers: if msi was off at the scheduled time, the job runs once soon after it boots.
 
@@ -74,7 +75,7 @@ media-add ~/trips/coorg "videos/2026-12 Coorg"
 
 What `media-add` does, in order, stopping at the first problem:
 
-1. `ssh msi@10.10.1.10 "test -e .../.branch-t7 && test -e .../.branch-990evo"`: `test -e` succeeds if the file exists. Both disks must be in the pool.
+1. `ssh msi@10.10.1.10 "test -e .../.branch-t7 && test -e .../.branch-990evo && test -e .../.branch-wdblue_1t"`: `test -e` succeeds if the file exists. All three disks must be in the pool.
 2. Space: `du -sb <src>` (total size in bytes of what you add) against `df -B1 --output=avail` on msi (free bytes in the pool). It needs that plus 50 GiB.
 3. Overwrite check: `rsync -n -rs --existing --out-format='%n'`. `-n` is a dry run (copies nothing), `--existing` considers only files that already exist on msi, `--out-format='%n'` prints their names. Any name printed stops the script: media is write-once.
 4. Copy: `rsync -rts --chmod=D755,F644 --partial --info=progress2`.
@@ -154,12 +155,12 @@ cd /srv/media/pool && grep -F "./<path>" .manifest.sha256 | sha256sum -c     # �
 
 ## A disk dropped while Jellyfin was running
 
-Symptoms: titles from one disk fail to play, `ls /srv/media/pool/.branch-990evo` (or `.branch-t7`) says "No such file", `media-add` refuses.
+Symptoms: titles from one disk fail to play, `ls /srv/media/pool/.branch-990evo` (or `.branch-t7`, `.branch-wdblue_1t`) says "No such file", `media-add` refuses.
 
 ```bash
 # msi, after checking the cable and plugging the disk back in
 sudo dmesg -T | grep -iE 'uas|reset|I/O error' | tail          # what happened on the USB side
-sudo umount -l /srv/media/990evo                                # drop the dead mount (use t7 if that one dropped)
+sudo umount -l /srv/media/990evo                                # drop the dead mount (use t7 or wdblue_1t if that one dropped)
 sudo mount /srv/media/990evo                                    # mount it again from /etc/fstab
 ls /srv/media/pool/.branch-990evo                               # ✅ printed: back in the pool
 sudo btrfs scrub start -B /srv/media/990evo                     # read everything, check every block
@@ -171,7 +172,7 @@ sudo btrfs device stats /srv/media/990evo                       # ✅ all 0
 - `mount <path>` mounts whatever `/etc/fstab` lists for that path (by UUID, with its options), so you never type a device name like `/dev/sdb1`, which can change after replugging.
 - `btrfs scrub start <path>` reads every block on the disk and verifies its checksum; damaged metadata is repaired from its second copy. `-B` keeps it in the foreground and prints a summary when done (without it the scrub runs in the background; `btrfs scrub status <path>` shows progress).
 
-Jellyfin sees the disk again without a restart: the pool itself stayed mounted. Do not start a library scan while a disk is missing: Jellyfin would remove that disk's titles from the library.
+Jellyfin sees the disk again without a restart: the pool itself stayed mounted. The same steps apply when msi booted without the HDD: the pool is up without it, and `sudo mount /srv/media/wdblue_1t` brings its titles back with no pool remount (checked on msi, 2026-12-18). Do not start a library scan while a disk is missing: Jellyfin would remove that disk's titles from the library.
 
 ## Jellyfin stuck in ContainerCreating
 
@@ -215,15 +216,15 @@ kubectl -n media scale deploy/jellyfin --replicas=0             # stop Jellyfin
 kubectl -n media get pods                                       # ✅ repeat until no jellyfin pod is listed
 # msi
 cd /                                                            # make sure this shell is not inside a disk
-sudo umount /srv/media/pool                                     # the pool first: it uses both disks
-sudo umount /srv/media/t7 /srv/media/990evo
+sudo umount /srv/media/pool                                     # the pool first: it uses all the disks
+sudo umount /srv/media/t7 /srv/media/990evo /srv/media/wdblue_1t
 ```
 
 Now unplug. To bring them back, plug in, then:
 
 ```bash
 # msi
-sudo mount /srv/media/t7 && sudo mount /srv/media/990evo && sudo mount /srv/media/pool
+sudo mount /srv/media/t7 && sudo mount /srv/media/990evo && sudo mount /srv/media/wdblue_1t && sudo mount /srv/media/pool
 # sunny
 kubectl -n media scale deploy/jellyfin --replicas=1
 flux resume helmrelease jellyfin -n media
@@ -250,13 +251,13 @@ btrfs switches a disk to read-only when it hits an error it cannot fix: `findmnt
 ```bash
 # msi
 sudo dmesg -T | grep -iE 'btrfs|uas|reset|I/O error' | tail -40
-sudo btrfs device stats /srv/media/t7 /srv/media/990evo
+sudo btrfs device stats /srv/media/t7 /srv/media/990evo /srv/media/wdblue_1t
 ```
 
 If you see I/O errors, the disk or its cable may be failing: copy off what matters first. Then stop Jellyfin and unmount (previous section), and:
 
 ```bash
-# msi (<disk> is t7 or 990evo; <uuid> is that disk's UUID from the table at the top)
+# msi (<disk> is t7, 990evo or wdblue_1t; <uuid> is that disk's UUID from the table at the top)
 sudo btrfs check --readonly /dev/disk/by-uuid/<uuid>          # inspects the unmounted disk, changes nothing
 sudo mount /srv/media/<disk>
 sudo btrfs scrub start -B /srv/media/<disk>                    # verify every block, repair metadata from its copy
@@ -277,11 +278,13 @@ Then bring Jellyfin back as in "plug them back".
 # msi
 sudo smartctl -a -d sntrealtek /dev/disk/by-uuid/bf48224e-b79e-48fb-acbf-ff0b13fadb19   # 990 EVO
 sudo smartctl -a /dev/disk/by-id/usb-Samsung_PSSD_T7_S7MLNS0XC32905Z-0:0                 # T7
+sudo smartctl -a -d sat /dev/disk/by-id/usb-cablet_USB_3.0_DD202304104B5-0:0           # WD Blue HDD (WD10SPZX, SMR)
 ```
 
 - `smartctl -a` prints everything the drive reports about its own health (SMART).
 - `-d sntrealtek` tells smartctl the drive is NVMe behind a Realtek USB bridge (the 990 EVO's enclosure); without it, smartctl cannot talk to the drive. Other bridges use `-d sntasmedia`, `-d sntjmicron`, or `-d sat` (SATA drives). If the T7 command reports no SMART data, try those in turn.
 - What to look at: `Critical Warning` must be `0x00`; `Media and Data Integrity Errors` must be `0`; `Percentage Used` is wear (100% = rated life used up); `Temperature`: the 990 EVO's controller idles around 60°C in its enclosure and slows itself down past about 85°C (slower, not damaged).
+- The HDD reports attributes instead: the raw value (last column) of `Reallocated_Sector_Ct`, `Current_Pending_Sector` and `Offline_Uncorrectable` must be `0`.
 
 ## Deploy a change to Jellyfin
 
@@ -302,8 +305,36 @@ kubectl -n media get pods                                       # ✅ new pod Ru
 
 - Keep the library under about 1.5 TiB, so a future backup of 2 x 1 TB with snapshots still fits.
 - `minfreespace=20G` (in fstab, below): the pool puts no new file on a disk with less than 20 GiB free.
-- New titles land on the disk with more free space and stay together on it; new episodes of an existing title go where that title already is. So one disk can be fuller than the other; that is expected.
-- To grow: add a third disk as another branch of the pool, or replace one disk with a bigger one (add the new disk as a branch, copy the old branch's `data` over and check it against the manifest, then remove the old one).
+- Every new file goes to the disk with the most free space (`category.create=mfs`), so the disks fill evenly and one title can be spread over several disks; the pool shows it as one folder. While the HDD is the emptiest disk, everything new lands on it, and it is the slow one. If a disk drops, single episodes of many titles can be missing instead of whole titles.
+- To grow: add another disk as a branch of the pool ("Add a disk to the pool" below), or replace one disk with a bigger one (add the new disk as a branch, copy the old branch's `data` over and check it against the manifest, then remove the old one).
+
+## Add a disk to the pool
+
+How `wdblue_1t` was added on 2026-12-18. `<name>` is the new disk's name, `$DISK` its `/dev/disk/by-id/usb-...` path (`ls -l /dev/disk/by-id/ | grep -w sdX`), never a bare `/dev/sdX`.
+
+```bash
+# msi: format (destroys everything on the disk) and mount
+sudo wipefs -a "$DISK-part1"; sudo wipefs -a "$DISK"
+echo ',,L' | sudo sfdisk --label gpt --wipe always --wipe-partitions always "$DISK" && sudo udevadm settle
+sudo mkfs.btrfs -L <name> -m dup "$DISK-part1"
+sudo mkdir -p /srv/media/<name> && sudo chattr +i /srv/media/<name>
+UUID=$(sudo blkid -o value -s UUID "$DISK-part1")
+sudo cp /etc/fstab /etc/fstab.pre-<name>
+echo "UUID=$UUID /srv/media/<name> btrfs noatime,nosuid,nodev,nofail,x-systemd.device-timeout=30s 0 0" | sudo tee -a /etc/fstab
+sudo findmnt --verify --tab-file /etc/fstab                     # ✅ 0 errors
+sudo systemctl daemon-reload && sudo mount /srv/media/<name>
+sudo btrfs subvolume create /srv/media/<name>/data
+sudo chown --reference=/srv/media/t7/data /srv/media/<name>/data && sudo chmod --reference=/srv/media/t7/data /srv/media/<name>/data
+sudo touch /srv/media/<name>/data/.branch-<name>
+```
+
+Then stop Jellyfin ("Unplug" above), add `:/srv/media/<name>/data` to the branches on the pool's fstab line, `sudo systemctl daemon-reload`, `sudo umount /srv/media/pool && sudo mount /srv/media/pool`, check the marker with `ls /srv/media/pool/.branch-<name>`, and start Jellyfin again.
+
+- `wipefs -a` erases the old filesystem and partition-table signatures. `sfdisk --label gpt` with `,,L` makes one Linux partition over the whole disk, like the other two disks. `mkfs.btrfs -L <label> -m dup` makes the filesystem with two copies of the metadata.
+- `--reference=<path>` copies owner or permissions from an existing disk's `data`.
+- A rotational USB disk also gets `scripts/media/99-smr-timeout.rules` in `/etc/udev/rules.d/` (180 s instead of 30 s before the kernel resets a disk that is busy reorganising itself).
+- Required or optional: with `x-systemd.requires-mounts-for=/srv/media/<name>` on the pool line the pool does not mount without the disk; without it (as for `wdblue_1t`) the pool mounts and only that disk's titles are missing.
+- Afterwards add the disk to the table at the top, the health checks, the dashboard (`MOUNTS` in `homelab-jellyfin.py`) and the tools that check the markers.
 
 ## Add the backup (when a backup host exists)
 
@@ -331,15 +362,16 @@ kubectl -n media get pods                                       # ✅ new pod Ru
 ```bash
 # msi
 sudo apt install btrfs-progs smartmontools rsync mergerfs
-for d in t7 990evo pool; do sudo mkdir -p /srv/media/$d && sudo chattr +i /srv/media/$d; done
+for d in t7 990evo wdblue_1t pool; do sudo mkdir -p /srv/media/$d && sudo chattr +i /srv/media/$d; done
 sudo tee -a /etc/fstab >/dev/null <<'FSTAB'
 UUID=bf48224e-b79e-48fb-acbf-ff0b13fadb19 /srv/media/990evo btrfs noatime,nosuid,nodev,nofail,x-systemd.device-timeout=30s 0 0
 UUID=902697a2-7d43-410b-beea-86870d4b0fe5 /srv/media/t7 btrfs noatime,nosuid,nodev,nofail,x-systemd.device-timeout=30s 0 0
-/srv/media/t7/data:/srv/media/990evo/data /srv/media/pool fuse.mergerfs allow_other,category.create=epmfs,moveonenospc=true,minfreespace=20G,dropcacheonclose=true,fsname=media-pool,nofail,x-systemd.requires-mounts-for=/srv/media/t7,x-systemd.requires-mounts-for=/srv/media/990evo 0 0
+UUID=4e84b0c5-a283-4706-9f6c-80be09a7c17a /srv/media/wdblue_1t btrfs noatime,nosuid,nodev,nofail,x-systemd.device-timeout=30s 0 0
+/srv/media/t7/data:/srv/media/990evo/data:/srv/media/wdblue_1t/data /srv/media/pool fuse.mergerfs allow_other,category.create=mfs,moveonenospc=true,minfreespace=20G,dropcacheonclose=true,fsname=media-pool,nofail,x-systemd.requires-mounts-for=/srv/media/t7,x-systemd.requires-mounts-for=/srv/media/990evo 0 0
 FSTAB
 sudo findmnt --verify --tab-file /etc/fstab                     # ✅ 0 errors (a /swap.img warning is normal)
 sudo systemctl daemon-reload
-sudo mount /srv/media/t7 && sudo mount /srv/media/990evo && sudo mount /srv/media/pool
+sudo mount /srv/media/t7 && sudo mount /srv/media/990evo && sudo mount /srv/media/wdblue_1t && sudo mount /srv/media/pool
 ```
 
 Also set `usbcore.autosuspend=-1` (below) and install the timers from [scripts/media](../scripts/media/README.md#install).
@@ -371,14 +403,14 @@ Disk options:
 
 Pool options (mergerfs):
 
-- `/srv/media/t7/data:/srv/media/990evo/data`: the folders to merge (its "branches"), separated by `:`.
+- `/srv/media/t7/data:/srv/media/990evo/data:/srv/media/wdblue_1t/data`: the folders to merge (its "branches"), separated by `:`.
 - `allow_other`: users other than root can use the pool, including Jellyfin and you.
-- `category.create=epmfs`: where new files and folders go. "Existing path, most free space": among disks where the parent folder already exists, the one with more free space. That keeps a title's files together.
-- `moveonenospc=true`: if a disk fills up during a write, move the file to the other disk and continue.
+- `category.create=mfs`: where new files and folders go. "Most free space": always the disk with the most free space, whichever disk the rest of the title is on. The alternative `epmfs` ("existing path, most free space") only considers disks where the parent folder already exists, which keeps a title on one disk but can fail with "no space" while other disks have room.
+- `moveonenospc=true`: if a disk fills up during a write, move the file to another disk and continue.
 - `minfreespace=20G`: do not put new files on a disk with less than 20 GiB free.
 - `dropcacheonclose=true`: when a file is closed, drop it from memory; large videos would otherwise fill RAM with cache.
 - `fsname=media-pool`: the name shown in `df` and `findmnt`.
 - `nofail`: msi boots even if the pool cannot mount.
-- `x-systemd.requires-mounts-for=<path>` (once per disk): mount the pool only after both disks are mounted, and not at all if either is missing. Half a pool never appears.
+- `x-systemd.requires-mounts-for=<path>` (once each for the T7 and the 990 EVO): mount the pool only after both SSDs are mounted, and not at all if either is missing. The HDD has no such option on purpose: it is the disk most likely to be slow or absent at boot, and the pool comes up without it, minus its titles.
 
 `usbcore.autosuspend=-1`: in `/etc/default/grub`, add it inside the quotes of `GRUB_CMDLINE_LINUX_DEFAULT="..."` (space-separated from anything already there), then `sudo update-grub` (writes the boot configuration) and reboot. It stops the kernel from powering down idle USB devices, which can make USB disks drop. Check after the reboot: `cat /sys/module/usbcore/parameters/autosuspend` prints `-1`.

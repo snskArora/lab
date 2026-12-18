@@ -6,14 +6,14 @@ NS = 'namespace="media"'
 POD = 'namespace="media", container="jellyfin"'
 DISK = 'node="msi", mountpoint=~"/srv/media/.+"'
 POOL = 'node="msi", mountpoint="/srv/media/pool"'
-MOUNTS = 'node="msi", mountpoint=~"/srv/media/(t7|990evo|pool)"'
+MOUNTS = 'node="msi", mountpoint=~"/srv/media/(t7|990evo|wdblue_1t|pool)"'
 MSI = 'node="msi"'
 USB = 'node="msi", device=~"sd[a-z]"'
 DAY = 86400
 
 
 def by_disk(expr):
-    """Short disk name (t7, 990evo, pool) from the mount point, one series per disk."""
+    """Short disk name (t7, 990evo, wdblue_1t, pool) from the mount point, one series per disk."""
     return f'sum by (disk) (label_replace({expr}, "disk", "$1", "mountpoint", "/srv/media/(.+)"))'
 
 
@@ -34,7 +34,7 @@ dashboard.stat("Intel GPU offered on msi", 'max(kube_node_status_allocatable{nod
 dashboard.stat("Requests/s", f"sum(rate(http_requests_received_total{{{NS}}}[5m])) or vector(0)", unit="reqps", color_mode="value", decimals=1)
 dashboard.stat("Server errors (24h)", f'sum(increase(http_requests_received_total{{{NS}, code=~"5.."}}[24h])) or vector(0)', thresholds=bad_if_above(1), decimals=0)
 dashboard.stat("Media pool free", f"min(node_filesystem_avail_bytes{{{POOL}}} / node_filesystem_size_bytes{{{POOL}}}) * 100", unit="percent", thresholds=FREE, decimals=0,
-               desc="Free space in /srv/media/pool (T7 + 990 EVO). One disk may be fuller than the other: new titles go to the emptier one. Per disk: Media disks row.")
+               desc="Free space in /srv/media/pool (T7 + 990 EVO + WD Blue HDD). New files go to the emptiest disk, so the disks fill evenly. Per disk: Media disks row.")
 dashboard.stat("Container restarts (24h)", f"sum(increase(kube_pod_container_status_restarts_total{{{NS}}}[24h])) or vector(0)", thresholds=bad_if_above(1, "orange"), decimals=0)
 
 dashboard.row("Traffic")
@@ -56,15 +56,15 @@ dashboard.ts("CPU (cores)", [(f"sum(rate(container_cpu_usage_seconds_total{{{POD
              desc="Hardware transcodes barely use the CPU; a jump here usually means a software transcode (for example burned-in subtitles).")
 
 dashboard.row("Media disks (msi)")
-dashboard.stat("Media mounts OK (of 3)", f"count(node_filesystem_device_error{{{MOUNTS}}} == 0) or vector(0)", decimals=0,
-               thresholds=[{"color": "red", "value": None}, {"color": "green", "value": 3}],
-               desc="T7, 990 EVO and the mergerfs pool, each mounted and readable. Below 3: a disk dropped or the pool did not mount (after a reboot with a disk missing Jellyfin waits in ContainerCreating). Fix: runbooks/media-disks.md.")
+dashboard.stat("Media mounts OK (of 4)", f"count(node_filesystem_device_error{{{MOUNTS}}} == 0) or vector(0)", decimals=0,
+               thresholds=[{"color": "red", "value": None}, {"color": "green", "value": 4}],
+               desc="T7, 990 EVO, the WD Blue HDD (wdblue_1t) and the mergerfs pool, each mounted and readable. Below 4: a disk dropped or the pool did not mount. The HDD is optional at boot: without it the pool mounts and only its titles are missing. Without the T7 or the 990 EVO the pool does not mount and Jellyfin waits in ContainerCreating. Fix: runbooks/media-disks.md.")
 dashboard.stat("Mounted read-only", f"sum(node_filesystem_readonly{{{DISK}}}) or vector(0)", thresholds=bad_if_above(1), decimals=0,
                desc="btrfs turns a disk read-only after an error it cannot fix. Jellyfin still serves; adding files fails. Fix: runbooks/media-disks.md, 'btrfs errors or a disk mounted read-only'.")
 dashboard.stat("Tainted files", f"max(media_tainted_files{{{MSI}}})", thresholds=bad_if_above(1), decimals=0,
                desc="Files whose content no longer matches the checksum recorded when they were added, or that btrfs refuses to read (media-verify, Sundays). List: /srv/media/pool/.tainted. No data until node-exporter's textfile collector runs and media-verify has run once.")
 dashboard.stat("btrfs errors (last scrub)", f"sum(abs(media_btrfs_errors{{{MSI}}}))", thresholds=bad_if_above(1), decimals=0,
-               desc="Error counters of both disks after the monthly scrub (media-scrub, first Saturday). Not 0: sudo btrfs device stats /srv/media/t7 /srv/media/990evo.")
+               desc="Error counters of the three disks after the monthly scrub (media-scrub, first Saturday). Not 0: sudo btrfs device stats /srv/media/t7 /srv/media/990evo /srv/media/wdblue_1t.")
 dashboard.stat("Last checksum check", f"time() - max(media_verify_last_run_timestamp_seconds{{{MSI}}})", unit="dtdurations",
                thresholds=[{"color": "green", "value": None}, {"color": "red", "value": 8 * DAY}],
                desc="Age of the last media-verify run. It runs weekly; red after 8 days means the timer stopped.")
@@ -77,11 +77,11 @@ dashboard.values_table("Space by disk", ("disk", "Disk"),
                         (by_disk(f"node_filesystem_size_bytes{{{DISK}}}"), "Size", "bytes"),
                         (by_disk(f"100 - node_filesystem_avail_bytes{{{DISK}}} / node_filesystem_size_bytes{{{DISK}}} * 100"), "Used %", "percent")],
                        gauge="Used %", w=10,
-                       desc="pool = both disks together; that is what Jellyfin and media-add see. Keep the pool under about 80% so a future backup with snapshots fits. "
-                            "A disk can be fuller than the other: new titles go to the emptier one.")
+                       desc="pool = the three disks together; that is what Jellyfin and media-add see. Keep the pool under about 80% so a future backup with snapshots fits. "
+                            "New files go to the emptiest disk (mergerfs mfs), so a title can be spread over several disks.")
 dashboard.ts("USB disk throughput", [(usb("node_disk_read_bytes_total"), "{{device}} {{model}} read"),
                                      (usb("node_disk_written_bytes_total"), "{{device}} {{model}} write")], unit="Bps", w=14,
-             desc="sdX names follow plug-in order; the model (from udev) tells the T7 from the 990 EVO's enclosure.")
+             desc="sdX names follow plug-in order; the model (from udev) tells the T7, the 990 EVO's enclosure and the WD Blue HDD's enclosure apart.")
 
 dashboard.row("Logs")
 dashboard.logs_ts("Log lines by level", 'kubernetes.namespace_name:media | extract "] [<level>] " | stats by (level) count() lines', "{{level}}", w=24, h=6)
