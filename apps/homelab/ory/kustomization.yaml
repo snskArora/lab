@@ -8,5 +8,6 @@ resources:
   - login-ui.yaml
   - sso-ui.yaml
   - automation.yaml
+  - clients.yaml
   - routes.yaml
   - networkpolicy.yaml

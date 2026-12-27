@@ -1,6 +1,6 @@
 # Connecting an app or tool to the SSO
 
-Status on 2026-12-27: **draft written from the design, before anything is deployed.** The manifests below show the shape; each is replaced by a tested copy when its build step lands (step 4 for the gateway wall, step 5 for native OIDC). Background: `../../sso-architecture.md`.
+Status on 2026-12-28: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Patterns B and C are still drafts from the design (step 5). Background: `../../sso-architecture.md`.
 
 ## 1. Pick the pattern
 
@@ -28,35 +28,41 @@ Facts that apply to every pattern:
 
 Decide which groups may open the app. Use an existing group or add one (see `sso-users-and-roles.md`, "Adding a group"). `admins` is allowed everywhere.
 
-Add the client to the consent gate's table in the `sso-ui` config (client name -> allowed groups). A client that is not in the table is refused for everyone.
+The list goes on the client itself (`metadata.allowed_groups`, next section). A client without it is refused for everyone.
 
 ### 2.2 Register the client in git
 
-A client is one object next to the app's manifests. hydra-maester creates it in Hydra and writes its id and secret into a Secret in the same namespace.
+All clients live in one file, `apps/homelab/ory/clients.yaml`, in namespace `ory`. hydra-maester runs in single-namespace mode there, so it has no access to Secrets anywhere else.
+
+1. Add the client id to `CLIENTS` in `scripts/16-ory-secrets.sh` and run the script (on the workstation). It generates the client secret into `passwords.json` and creates Secret `oidc-<client id>` in `ory` with keys `client-id` and `client-secret`. Do this **before** pushing the client: if the Secret is missing, hydra-maester invents its own id and secret.
+2. Add the client:
 
 ```yaml
 apiVersion: hydra.ory.sh/v1alpha1
 kind: OAuth2Client
 metadata:
   name: myapp
-  namespace: myapp
+  namespace: ory
 spec:
-  clientName: myapp
+  clientName: My App
+  secretName: oidc-myapp
   grantTypes: [authorization_code, refresh_token]
   responseTypes: [code]
   scope: "openid offline_access"
+  tokenEndpointAuthMethod: client_secret_basic
   redirectUris:
     - https://myapp.sanskararora.in/oauth2/callback
-  tokenEndpointAuthMethod: client_secret_basic
-  skipConsent: true
-  secretName: myapp-oidc
+  postLogoutRedirectUris:
+    - https://myapp.sanskararora.in/
   metadata:
     allowed_groups: [myapp, admins]
 ```
 
+3. If the app's policy or pods live in another namespace and must read the Secret (pattern A), add the Secret's name and that namespace to a `ReferenceGrant` in `clients.yaml`.
+
 - `redirectUris` must match exactly what the app sends: scheme, host, path. A mismatch is the most common failure.
-- The app's namespace must be in hydra-maester's `enabledNamespaces` list (in the Ory HelmRelease); otherwise the object is ignored.
-- `skipConsent: true` only removes the click. The consent gate still runs.
+- `postLogoutRedirectUris` must be exactly `https://<host>/`, with the trailing slash: that is what Envoy sends on sign-out.
+- The client id is the object's name; the secret is hex because Envoy sends it without escaping.
 - `metadata.allowed_groups` is the consent gate's list: only people in one of these groups get tokens for this app. Leave it out and nobody gets in. The app or the Gateway still checks groups itself; this is the second lock.
 
 ### 2.3 Route it through the public Gateway
@@ -64,7 +70,8 @@ spec:
 - An `HTTPRoute` with `parentRefs` pointing at the **public** Gateway and hostname `myapp.sanskararora.in`.
 - A tunnel route in `infrastructure/iac/cloudflare/Pulumi.lab.yaml`: `myapp.sanskararora.in -> https://<public gateway service>:443`, then `scripts/14-cloudflare.sh preview` and `up` (on the workstation).
 - If the app had a `.lab` name, make it redirect to the public name.
-- A NetworkPolicy so the app's pods accept traffic only from the Envoy pods (and vmauth where relevant). Without it, anything in the cluster can skip the wall.
+- A NetworkPolicy so the app's pods accept traffic only from the Envoy pods and whatever else truly needs them. Without it, anything in the cluster can skip the wall.
+- Route only the paths people need. The wall decides who gets in, the path list decides what they can reach.
 
 ## 3. Pattern A: gateway wall
 
@@ -80,28 +87,40 @@ spec:
   targetRefs:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
-      name: myapp
+      name: myapp-public
   oidc:
     provider:
       issuer: https://auth.sanskararora.in
-    clientID: <client id>
+      authorizationEndpoint: https://auth.sanskararora.in/oauth2/auth
+      tokenEndpoint: http://hydra-public.ory.svc.cluster.local:4444/oauth2/token
+      endSessionEndpoint: https://auth.sanskararora.in/oauth2/sessions/logout
+    clientID: myapp
     clientSecret:
-      name: myapp-oidc
+      name: oidc-myapp
+      namespace: ory
     redirectURL: https://myapp.sanskararora.in/oauth2/callback
     logoutPath: /logout
     scopes: [openid, offline_access]
-    refreshToken: true
     cookieNames:
-      idToken: myapp-id
-      accessToken: myapp-at
+      accessToken: sso-access
+      idToken: sso-id
+    cookieConfig:
+      sameSite: Lax
+    refreshToken: true
+    defaultRefreshTokenTTL: 24h
+    denyRedirect:
+      headers:
+        - name: sec-fetch-dest
+          value: empty
   jwt:
     providers:
-      - name: ory
+      - name: sso
         issuer: https://auth.sanskararora.in
+        audiences: [myapp]
         remoteJWKS:
-          uri: https://auth.sanskararora.in/.well-known/jwks.json
+          uri: http://hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json
         extractFrom:
-          cookies: [myapp-id]
+          cookies: [sso-id]
   authorization:
     defaultAction: Deny
     rules:
@@ -109,7 +128,7 @@ spec:
         action: Allow
         principal:
           jwt:
-            provider: ory
+            provider: sso
             claims:
               - name: groups
                 valueType: StringArray
@@ -120,9 +139,12 @@ Notes:
 
 - `defaultAction: Deny` is the point: a route with a typo in its rules lets nobody in, instead of everybody.
 - Rules can also match path and method, first match wins. Use that for "group X may read, only admins may write".
-- hydra-maester writes the secret under keys Envoy does not read by default. How the two are bridged is settled in step 4 and written here then.
+- The `oidc` block only runs the login. It does not check the token. The `jwt` block does, and `audiences` must be this app's client id, or a token issued for any other app would pass.
+- The route must also match `/oauth2/callback` and `/logout`, or those two addresses never reach the policy.
+- The token exchange and the key download stay in-cluster (`http://hydra-public.ory...`); only the browser redirect uses the public name.
+- `/logout` on the app signs the person out of the SSO as a whole, then returns to the app's front page.
 - Envoy forwards the decrypted tokens to the app. If the app should not see them, strip the headers on the route.
-- Finer rules than "in or out" belong behind the wall. For metrics and logs that is vmauth: add a block per group with its forced filters. An app that reads a header can be given a scalar claim (`claimToHeaders`); lists cannot be passed that way.
+- Finer rules than "in or out" belong behind the wall. For metrics and logs that is vmauth (`apps/homelab/monitoring/vmauth.yaml`): the policy forwards the ID token with `forwardIDToken.header: Authorization`, and vmauth holds one entry per group with its forced filters. How to add one: `apps/homelab/monitoring/README.md`. An app that reads a header can be given a scalar claim (`claimToHeaders`); lists cannot be passed that way.
 - A removed person keeps access for at most 5 minutes.
 
 ## 4. Pattern B: native OIDC
@@ -166,7 +188,7 @@ To verify before the first use: token format for such clients (opaque by default
 
 ## 6. Finishing checklist
 
-- [ ] Client in git, namespace in `enabledNamespaces`, Secret created.
+- [ ] Client in `apps/homelab/ory/clients.yaml`, its name in `CLIENTS` in `scripts/16-ory-secrets.sh`, script run, ReferenceGrant lists its Secret.
 - [ ] `metadata.allowed_groups` set on the client.
 - [ ] Route on the public Gateway, tunnel route applied, old `.lab` name redirects.
 - [ ] NetworkPolicy: only Envoy (or vmauth) reaches the pods.

@@ -1,0 +1,134 @@
+# vmauth: second check behind the SSO login wall, and the place for fine-grained read rules.
+# The public Gateway forwards the person's ID token as "Authorization: Bearer ..."; vmauth verifies
+# it again on its own (signature keys fetched from the SSO), then picks ONE users entry by the
+# token's claims. Each entry says which paths that kind of person may call and on which backend,
+# and can force filters onto every query. No entry matches = 401. How to add a rule: README.md.
+# The config holds no secrets. vmauth re-reads it every 30 s.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vmauth
+  namespace: monitoring
+data:
+  auth.yml: |
+    users:
+      # Full read of all metrics. Three claims on purpose: when several entries match a token,
+      # vmauth takes the one with the most claims, so this wins over any narrower two-claim rule.
+      - name: metrics-all
+        jwt:
+          oidc:
+            issuer: https://auth.sanskararora.in
+          match_claims:
+            aud: "^vmui-metrics$"
+            groups: "^(metrics|admins)$"
+            iss: "^https://auth\\.sanskararora\\.in$"
+        headers:
+          - "Authorization:"
+        url_map:
+          - src_hosts: ["metrics\\.sanskararora\\.in"]
+            src_paths:
+              - "/vmui(/.*)?"
+              - "/api/v1/(query|query_range|series|labels)"
+              - "/api/v1/label/[^/]+/values"
+              - "/api/v1/status/(tsdb|top_queries|active_queries|metric_names_stats)"
+              - "/api/v1/export(/csv)?"
+              - "/(flags|prettify-query|expand-with-exprs|metric-relabel-debug)"
+            url_prefix: http://victoria-metrics.monitoring.svc.cluster.local:8428/
+
+      # Full read of all logs.
+      - name: logs-all
+        jwt:
+          oidc:
+            issuer: https://auth.sanskararora.in
+          match_claims:
+            aud: "^vmui-logs$"
+            groups: "^(logs|admins)$"
+            iss: "^https://auth\\.sanskararora\\.in$"
+        headers:
+          - "Authorization:"
+        url_map:
+          - src_hosts: ["logs\\.sanskararora\\.in"]
+            src_paths:
+              - "/select/.*"
+            url_prefix: http://victoria-logs.monitoring.svc.cluster.local:9428/
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vmauth
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vmauth
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vmauth
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8426"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vmauth
+          image: docker.io/victoriametrics/vmauth:v1.157.0@sha256:f2691155bd12c39153ec26439e5d1b145f3bedc326d6b4c72965b06220f1c092
+          args:
+            - -auth.config=/config/auth.yml
+            - -configCheckInterval=30s
+            - -httpListenAddr=:8427
+            # Health, metrics, flags, reload and profiling only here, never on the proxy port.
+            - -httpInternalListenAddr=:8426
+            - -loggerFormat=json
+          ports:
+            - name: http
+              containerPort: 8427
+            - name: internal
+              containerPort: 8426
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: internal
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: internal
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: config
+          configMap:
+            name: vmauth
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vmauth
+  namespace: monitoring
+spec:
+  selector:
+    app.kubernetes.io/name: vmauth
+  ports:
+    - name: http
+      port: 8427
+      targetPort: http

@@ -14,6 +14,8 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 FILE="$REPO/passwords.json"
 NS=ory
 PG_HOST=pg-rw.databases.svc.cluster.local
+# OAuth clients whose Secret this script owns: keep in step with apps/homelab/ory/clients.yaml.
+CLIENTS=(vmui-metrics vmui-logs)
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 for c in jq kubectl openssl base64; do command -v "$c" >/dev/null || die "$c is required"; done
@@ -109,6 +111,15 @@ apply kratos-secrets dsn="$TMP/dsn-kratos" secretsDefault="$TMP/kratos-default" 
 apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secretsCookie="$TMP/hydra-cookie" tokenHookAuth="$TMP/hook-auth"
 apply login-ui-secrets cookieSecret="$TMP/ui-cookie" csrfSecret="$TMP/ui-csrf"
 apply sso-ui-secrets tokenHookKey="$TMP/hook-key"
+
+# One Secret per OAuth client (apps/homelab/ory/clients.yaml). hydra-maester registers the client
+# with exactly these credentials, and Envoy Gateway's oidc policy reads the same Secret. The secret
+# is hex on purpose: Envoy sends it in a Basic header without escaping.
+for client in "${CLIENTS[@]}"; do
+  value "client-$client" "[\"clients\",\"$client\",\"client_secret\"]" 24
+  printf '%s' "$client" > "$TMP/client-id-$client"
+  apply "oidc-$client" client-id="$TMP/client-id-$client" client-secret="$TMP/client-$client"
+done
 
 save '.ory |= ((. // {}) | .issuer = "https://auth.sanskararora.in" | .github.callback = "https://auth.sanskararora.in/self-service/methods/oidc/callback/github")'
 echo "Ory secrets recorded in $FILE (section .ory, mode 600, gitignored)."

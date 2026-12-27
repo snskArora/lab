@@ -7,3 +7,4 @@ resources:
   - cnpg.yaml
   - cert-manager.yaml
   - intel-gpu-plugin.yaml
+  - hydra-maester-crd.yaml

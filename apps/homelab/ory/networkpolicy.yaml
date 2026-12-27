@@ -82,6 +82,9 @@ spec:
         - podSelector:
             matchLabels:
               app: sso-ui
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hydra-hydra-maester
       ports:
         - port: 4445
           protocol: TCP

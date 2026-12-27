@@ -22,6 +22,12 @@ config:
     - hostname: auth.sanskararora.in
       service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
       matchSNItoHost: true
+    - hostname: metrics.sanskararora.in
+      service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
+      matchSNItoHost: true
+    - hostname: logs.sanskararora.in
+      service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
+      matchSNItoHost: true
     - hostname: notes.sanskararora.in
       service: http://notes-site.exposed-sites.svc.cluster.local:80
     - hostname: hooks.sanskararora.in

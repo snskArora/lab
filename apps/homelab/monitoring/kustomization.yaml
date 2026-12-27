@@ -9,3 +9,6 @@ resources:
   - victoria-logs.yaml
   - fluent-bit.yaml
   - grafana
+  - vmauth.yaml
+  - public-sso.yaml
+  - networkpolicy.yaml

@@ -17,6 +17,7 @@ spec:
         name: ory
         namespace: flux-system
   install:
+    crds: Skip
     remediation: { retries: 3 }
   test:
     enable: false
@@ -27,7 +28,26 @@ spec:
       enabled: false
       nameOverride: hydra-secrets
     maester:
-      enabled: false
+      enabled: true
+    # Registers the OAuth2Client objects in clients.yaml with Hydra. Single-namespace mode: it only
+    # sees this namespace, so it gets no cluster-wide access to Secrets. It writes and reads client
+    # Secrets under the key names Envoy Gateway's oidc policy expects.
+    hydra-maester:
+      singleNamespaceMode: true
+      image:
+        tag: "v0.0.42@sha256:0a7a2bfd0e7d4c730faec3d6fbd6184e8ed2aa9f88c0a88a8f5a35e18385d156"
+      deployment:
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        extraEnv:
+          - name: CLIENT_ID_KEY
+            value: client-id
+          - name: CLIENT_SECRET_KEY
+            value: client-secret
     deployment:
       resources:
         requests:
@@ -76,6 +96,9 @@ spec:
           access_token: opaque
         oauth2:
           expose_internal_errors: false
+          grant:
+            refresh_token:
+              rotation_grace_period: 15s
           token_hook:
             url: http://sso-ui.ory.svc.cluster.local:3001/hooks/token
             auth:

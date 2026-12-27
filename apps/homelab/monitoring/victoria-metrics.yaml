@@ -38,7 +38,8 @@ spec:
       extraArgs:
         # Re-read the scrape config from its ConfigMap, so changes from git apply without a restart.
         promscrape.configCheckInterval: 30s
-      # vmui and the API on Envoy. No auth yet: an Envoy Gateway SecurityPolicy is a later phase (backlog).
+      # LAN only (*.lab), no login: the way in when the internet or the SSO is down. The public name
+      # with the SSO login wall is in public-sso.yaml.
       route:
         enabled: true
         parentRefs:
@@ -46,7 +47,6 @@ spec:
             namespace: envoy-gateway-system
         hostnames:
           - metrics.lab.sanskararora.in
-          - metrics.sunny
       scrape:
         enabled: true
         config:

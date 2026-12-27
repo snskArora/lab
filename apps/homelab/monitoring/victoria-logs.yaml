@@ -40,7 +40,8 @@ spec:
       podAnnotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "9428"
-      # LAN only (*.lab), no login yet. Only the UI and the read API (/select) are routed; inserts and
+      # LAN only (*.lab), no login: the way in when the internet or the SSO is down (the public name
+      # with the SSO login wall is in public-sso.yaml). Only the UI and the read API (/select) are routed; inserts and
       # admin endpoints stay in-cluster. / redirects to the UI.
       route:
         enabled: true

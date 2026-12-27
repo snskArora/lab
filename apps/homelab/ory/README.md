@@ -8,6 +8,7 @@ Kratos (people, passwords, GitHub sign-in, TOTP), Hydra (OAuth2 / OpenID Connect
 | [hydra.yaml](hydra.yaml) | Hydra HelmRelease: issuer, token lifetimes, where login and consent live |
 | [login-ui.yaml](login-ui.yaml) | Ory's reference UI for login, settings and recovery, until our own replaces it |
 | [sso-ui.yaml](sso-ui.yaml) | Our consent, sign-out and token-hook service (source: `tools` repo, folder `sso-ui`) |
+| [clients.yaml](clients.yaml) | OAuth clients (registered by hydra-maester, which is part of the Hydra release) and the grants that let other namespaces read their Secrets |
 | [automation.yaml](automation.yaml) | Flux image automation: deploys the newest `sso-ui` image |
 | [routes.yaml](routes.yaml) | Public routes and the per-visitor rate limits |
 | [networkpolicy.yaml](networkpolicy.yaml) | Default deny; admin APIs reachable only between the Ory pods |

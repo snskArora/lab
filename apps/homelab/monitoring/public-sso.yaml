@@ -1,0 +1,194 @@
+# metrics.sanskararora.in and logs.sanskararora.in on the public Gateway, behind the SSO.
+# Each SecurityPolicy does three things in order: oidc runs the login and keeps the session in
+# encrypted cookies; jwt checks the ID token (signature, issuer, and that it was issued for this
+# app); authorization lets in only the listed groups. The oidc step alone checks nothing.
+# Only read paths are routed: writes, deletes and admin endpoints stay in-cluster.
+# Both routes go to vmauth (vmauth.yaml), which checks the token a second time and holds the
+# fine-grained rules, then to VictoriaMetrics or VictoriaLogs.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: metrics-public
+  namespace: monitoring
+spec:
+  parentRefs:
+    - name: envoy-public-gateway
+      namespace: envoy-gateway-system
+  hostnames:
+    - metrics.sanskararora.in
+  rules:
+    - matches:
+        - path: { type: Exact, value: / }
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            path: { type: ReplaceFullPath, replaceFullPath: /vmui/ }
+            statusCode: 302
+    - matches:
+        - path: { type: PathPrefix, value: /vmui }
+        - path: { type: Exact, value: /oauth2/callback }
+        - path: { type: Exact, value: /logout }
+        - path: { type: Exact, value: /api/v1/query }
+        - path: { type: Exact, value: /api/v1/query_range }
+        - path: { type: Exact, value: /api/v1/series }
+        - path: { type: Exact, value: /api/v1/labels }
+        - path: { type: PathPrefix, value: /api/v1/label }
+      backendRefs:
+        - name: vmauth
+          port: 8427
+    - matches:
+        - path: { type: PathPrefix, value: /api/v1/status }
+        - path: { type: PathPrefix, value: /api/v1/export }
+        - path: { type: Exact, value: /flags }
+        - path: { type: Exact, value: /prettify-query }
+        - path: { type: Exact, value: /expand-with-exprs }
+        - path: { type: Exact, value: /metric-relabel-debug }
+      backendRefs:
+        - name: vmauth
+          port: 8427
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: metrics-sso
+  namespace: monitoring
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: metrics-public
+  oidc:
+    provider:
+      issuer: https://auth.sanskararora.in
+      authorizationEndpoint: https://auth.sanskararora.in/oauth2/auth
+      tokenEndpoint: http://hydra-public.ory.svc.cluster.local:4444/oauth2/token
+      endSessionEndpoint: https://auth.sanskararora.in/oauth2/sessions/logout
+    clientID: vmui-metrics
+    clientSecret:
+      name: oidc-vmui-metrics
+      namespace: ory
+    redirectURL: https://metrics.sanskararora.in/oauth2/callback
+    logoutPath: /logout
+    scopes: [openid, offline_access]
+    cookieNames:
+      accessToken: sso-access
+      idToken: sso-id
+    cookieConfig:
+      sameSite: Lax
+    refreshToken: true
+    # vmauth behind the route verifies this token again and applies the per-group rules.
+    forwardIDToken:
+      header: Authorization
+    defaultRefreshTokenTTL: 24h
+    # Background requests from the page get 401 when the session is gone, instead of a redirect
+    # to the login page that a script cannot follow.
+    denyRedirect:
+      headers:
+        - name: sec-fetch-dest
+          value: empty
+  jwt:
+    providers:
+      - name: sso
+        issuer: https://auth.sanskararora.in
+        audiences: [vmui-metrics]
+        remoteJWKS:
+          uri: http://hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json
+        extractFrom:
+          cookies: [sso-id]
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: allowed-groups
+        action: Allow
+        principal:
+          jwt:
+            provider: sso
+            claims:
+              - name: groups
+                valueType: StringArray
+                values: [metrics, admins]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: logs-public
+  namespace: monitoring
+spec:
+  parentRefs:
+    - name: envoy-public-gateway
+      namespace: envoy-gateway-system
+  hostnames:
+    - logs.sanskararora.in
+  rules:
+    - matches:
+        - path: { type: Exact, value: / }
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            path: { type: ReplaceFullPath, replaceFullPath: /select/vmui/ }
+            statusCode: 302
+    - matches:
+        - path: { type: PathPrefix, value: /select }
+        - path: { type: Exact, value: /oauth2/callback }
+        - path: { type: Exact, value: /logout }
+      backendRefs:
+        - name: vmauth
+          port: 8427
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: logs-sso
+  namespace: monitoring
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: logs-public
+  oidc:
+    provider:
+      issuer: https://auth.sanskararora.in
+      authorizationEndpoint: https://auth.sanskararora.in/oauth2/auth
+      tokenEndpoint: http://hydra-public.ory.svc.cluster.local:4444/oauth2/token
+      endSessionEndpoint: https://auth.sanskararora.in/oauth2/sessions/logout
+    clientID: vmui-logs
+    clientSecret:
+      name: oidc-vmui-logs
+      namespace: ory
+    redirectURL: https://logs.sanskararora.in/oauth2/callback
+    logoutPath: /logout
+    scopes: [openid, offline_access]
+    cookieNames:
+      accessToken: sso-access
+      idToken: sso-id
+    cookieConfig:
+      sameSite: Lax
+    refreshToken: true
+    forwardIDToken:
+      header: Authorization
+    defaultRefreshTokenTTL: 24h
+    denyRedirect:
+      headers:
+        - name: sec-fetch-dest
+          value: empty
+  jwt:
+    providers:
+      - name: sso
+        issuer: https://auth.sanskararora.in
+        audiences: [vmui-logs]
+        remoteJWKS:
+          uri: http://hydra-public.ory.svc.cluster.local:4444/.well-known/jwks.json
+        extractFrom:
+          cookies: [sso-id]
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: allowed-groups
+        action: Allow
+        principal:
+          jwt:
+            provider: sso
+            claims:
+              - name: groups
+                valueType: StringArray
+                values: [logs, admins]

@@ -14,8 +14,8 @@ Metrics, logs and dashboards for the lab, all in namespace `monitoring` and depl
 ## URLs
 
 - Grafana: https://grafana.lab.sanskararora.in (user `admin`, password in `passwords.json` under `grafana`)
-- vmui and the VictoriaMetrics API: https://metrics.lab.sanskararora.in, or http://metrics.sunny on devices with the `.sunny` DNS setup. No login yet.
-- VictoriaLogs UI: https://logs.lab.sanskararora.in (opens the log explorer at `/select/vmui/`). No login yet. Only the UI and the query API (`/select/...`) are routed, so nothing can be written or deleted through it.
+- vmui: https://metrics.sanskararora.in, behind the SSO and vmauth (groups `metrics`, `admins`), read paths only. On the LAN, https://metrics.lab.sanskararora.in still opens vmui and the whole API with no login: that is the way in when the internet or the SSO is down.
+- VictoriaLogs UI: https://logs.lab.sanskararora.in (opens the log explorer at `/select/vmui/`), LAN only, no login, for when the internet or the SSO is down. Public: https://logs.sanskararora.in, behind the SSO (groups `logs`, `admins`). Only the UI and the query API (`/select/...`) are routed, so nothing can be written or deleted through it.
 
 ## Getting an app scraped
 
@@ -94,6 +94,45 @@ Datasources: `${datasource}` or the uid `victoriametrics` for metrics, the uid `
 ## Known gaps
 
 - Persistent volume usage panels stay empty: local-path volumes are host directories, which kubelet does not report. Use the `/var/lib/local-path` filesystem panels instead.
-- vmui and the VictoriaLogs UI have no login until the Envoy Gateway SecurityPolicy phase. Anyone on the LAN can read metrics and logs.
+- The public names need an SSO login ([public-sso.yaml](public-sso.yaml)); the `.lab` names do not, so anyone on the LAN can read metrics and logs, and reach the full VictoriaMetrics API.
+- Inside the cluster only the LAN Gateway, vmauth, Grafana, Fluent Bit and VictoriaMetrics' own scraper reach the two stores; the public Gateway reaches only vmauth ([networkpolicy.yaml](networkpolicy.yaml)). A new in-cluster reader or writer must be added there.
 - No alerting yet, and no log backups (VictoriaLogs keeps 14 days).
 - The Logs board's "error-looking lines" are a heuristic (level field, klog `E` lines, the words error/fatal/panic).
+
+## Who may read what: vmauth
+
+Public requests pass three locks: the consent gate (may this person use the app at all), the Gateway policy in [public-sso.yaml](public-sso.yaml) (login, token, group), and vmauth in [vmauth.yaml](vmauth.yaml). vmauth checks the token again and picks one `users` entry by the token's claims. The entry decides the backend, the allowed paths, and any filter forced onto every query. No matching entry means 401. Today there are two entries: `metrics-all` (`metrics`, `admins`) and `logs-all` (`logs`, `admins`).
+
+To give a group a narrower view, for example metrics of namespace `media` only:
+
+1. Create the group and add people: `scripts/17-sso-users.sh groups <username> --add metrics-media`.
+2. Let the group through the first two locks: add `metrics-media` to `allowed_groups` of `vmui-metrics` in `../ory/clients.yaml`, and to the `values` of the `allowed-groups` rule in `public-sso.yaml`.
+3. Add an entry in `vmauth.yaml`, with **two** claims (`aud`, `groups`), copying the `url_map` of `metrics-all` and forcing the filter in `url_prefix`:
+   ```yaml
+   - name: metrics-media
+     jwt:
+       oidc:
+         issuer: https://auth.sanskararora.in
+       match_claims:
+         aud: "^vmui-metrics$"
+         groups: "^metrics-media$"
+     headers:
+       - "Authorization:"
+     url_map:
+       - src_hosts: ["metrics\\.sanskararora\\.in"]
+         src_paths: [...same list as metrics-all...]
+         url_prefix: http://victoria-metrics.monitoring.svc.cluster.local:8428/?extra_label=namespace=media
+   ```
+   For logs the forced argument is `extra_filters` or `extra_stream_filters` on the VictoriaLogs `url_prefix`.
+4. Commit and push. vmauth re-reads its config within 30 s of the ConfigMap updating; the person's token carries the new group at their next login or within 5 minutes.
+
+Rules to keep:
+
+- When a token matches several entries, vmauth takes the one with the most claims. The `-all` entries carry three (`aud`, `groups`, `iss`), narrower ones two, so someone in both `metrics` and `metrics-media` gets the full view.
+- Two narrow entries must never match the same person: with an equal claim count the choice is random. Keep each person in at most one narrow group per app.
+- Claim values are regular expressions; anchor them with `^` and `$`.
+- Check a changed config before pushing (workstation, needs podman):
+  ```
+  podman run --rm --memory 256m -v "$PWD/auth.yml:/config/auth.yml:ro,Z" docker.io/victoriametrics/vmauth:v1.157.0 -auth.config=/config/auth.yml -dryRun
+  ```
+  with `auth.yml` holding the `auth.yml` block of the ConfigMap. Expect `loaded information about N users` and no error.

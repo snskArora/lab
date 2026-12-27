@@ -1,0 +1,59 @@
+# OAuth clients, registered in Hydra by hydra-maester. Each client's Secret (oidc-<client id>, keys
+# client-id and client-secret) is created first by scripts/16-ory-secrets.sh; maester adopts it.
+# metadata.allowed_groups is the consent gate's list (sso-ui): nobody else gets tokens for the app.
+# The ReferenceGrant lets the app's SecurityPolicy in another namespace read just its own Secret.
+apiVersion: hydra.ory.sh/v1alpha1
+kind: OAuth2Client
+metadata:
+  name: vmui-metrics
+  namespace: ory
+spec:
+  clientName: Metrics
+  secretName: oidc-vmui-metrics
+  grantTypes: [authorization_code, refresh_token]
+  responseTypes: [code]
+  scope: "openid offline_access"
+  tokenEndpointAuthMethod: client_secret_basic
+  redirectUris:
+    - https://metrics.sanskararora.in/oauth2/callback
+  postLogoutRedirectUris:
+    - https://metrics.sanskararora.in/
+  metadata:
+    allowed_groups: [metrics, admins]
+---
+apiVersion: hydra.ory.sh/v1alpha1
+kind: OAuth2Client
+metadata:
+  name: vmui-logs
+  namespace: ory
+spec:
+  clientName: Logs
+  secretName: oidc-vmui-logs
+  grantTypes: [authorization_code, refresh_token]
+  responseTypes: [code]
+  scope: "openid offline_access"
+  tokenEndpointAuthMethod: client_secret_basic
+  redirectUris:
+    - https://logs.sanskararora.in/oauth2/callback
+  postLogoutRedirectUris:
+    - https://logs.sanskararora.in/
+  metadata:
+    allowed_groups: [logs, admins]
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: monitoring-oidc-secrets
+  namespace: ory
+spec:
+  from:
+    - group: gateway.envoyproxy.io
+      kind: SecurityPolicy
+      namespace: monitoring
+  to:
+    - group: ""
+      kind: Secret
+      name: oidc-vmui-metrics
+    - group: ""
+      kind: Secret
+      name: oidc-vmui-logs

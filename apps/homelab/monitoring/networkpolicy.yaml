@@ -1,0 +1,100 @@
+# Who may reach the metrics and logs stores, and vmauth, inside the cluster. Without these, any pod could read
+# and write both and walk around the SSO login wall. Only ingress to these two pods is restricted;
+# the rest of the namespace is unchanged. kubectl port-forward (scripts/11-dashboards.py) and
+# kubelet probes arrive from the node and are not affected.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: victoria-metrics
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-metrics-single
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # LAN Gateway: the *.lab names, no login, for when the internet or the SSO is down.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-homelab-gateway
+        # Public traffic arrives only through vmauth.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmauth
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - port: 8428
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: victoria-logs
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-logs-single
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # LAN Gateway: the *.lab names, no login, for when the internet or the SSO is down.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-homelab-gateway
+        # Public traffic arrives only through vmauth.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmauth
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+        # Fluent Bit ships logs in; VictoriaMetrics scrapes this pod's own metrics.
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: fluent-bit
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: victoria-metrics-single
+      ports:
+        - port: 9428
+          protocol: TCP
+---
+# 8427 (proxy): the public Gateway only. 8426 (health, metrics): VictoriaMetrics' scraper.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vmauth
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vmauth
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-public-gateway
+      ports:
+        - port: 8427
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: victoria-metrics-single
+      ports:
+        - port: 8426
+          protocol: TCP
