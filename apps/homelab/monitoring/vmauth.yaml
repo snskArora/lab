@@ -31,12 +31,13 @@ data:
         url_map:
           - src_hosts: ["metrics\\.sanskararora\\.in"]
             src_paths:
-              - "/vmui(/.*)?"
-              - "/api/v1/(query|query_range|series|labels)"
-              - "/api/v1/label/[^/]+/values"
-              - "/api/v1/status/(tsdb|top_queries|active_queries|metric_names_stats)"
-              - "/api/v1/export(/csv)?"
-              - "/(flags|prettify-query|expand-with-exprs|metric-relabel-debug)"
+              # vmui calls everything under /prometheus; VictoriaMetrics serves both forms.
+              - "(/prometheus)?/vmui(/.*)?"
+              - "(/prometheus)?/api/v1/(query|query_range|series|labels)"
+              - "(/prometheus)?/api/v1/label/[^/]+/values"
+              - "(/prometheus)?/api/v1/status/(tsdb|top_queries|active_queries|metric_names_stats)"
+              - "(/prometheus)?/api/v1/export(/csv)?"
+              - "(/prometheus)?/(flags|prettify-query|expand-with-exprs|metric-relabel-debug)"
             url_prefix: http://victoria-metrics.monitoring.svc.cluster.local:8428/
 
       # Full read of all logs.

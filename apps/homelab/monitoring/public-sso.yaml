@@ -46,6 +46,27 @@ spec:
       backendRefs:
         - name: vmauth
           port: 8427
+    # vmui itself calls everything under /prometheus (VictoriaMetrics serves both forms).
+    - matches:
+        - path: { type: PathPrefix, value: /prometheus/vmui }
+        - path: { type: Exact, value: /prometheus/api/v1/query }
+        - path: { type: Exact, value: /prometheus/api/v1/query_range }
+        - path: { type: Exact, value: /prometheus/api/v1/series }
+        - path: { type: Exact, value: /prometheus/api/v1/labels }
+        - path: { type: PathPrefix, value: /prometheus/api/v1/label }
+        - path: { type: PathPrefix, value: /prometheus/api/v1/status }
+        - path: { type: PathPrefix, value: /prometheus/api/v1/export }
+      backendRefs:
+        - name: vmauth
+          port: 8427
+    - matches:
+        - path: { type: Exact, value: /prometheus/flags }
+        - path: { type: Exact, value: /prometheus/prettify-query }
+        - path: { type: Exact, value: /prometheus/expand-with-exprs }
+        - path: { type: Exact, value: /prometheus/metric-relabel-debug }
+      backendRefs:
+        - name: vmauth
+          port: 8427
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
