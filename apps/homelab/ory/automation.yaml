@@ -1,0 +1,52 @@
+# Automatic deploys of sso-ui, same pattern as exposed_sites/automation. CI in the tools repo pushes
+# ghcr.io/snskarora/tools/sso-ui:<UTC yyyymmddHHMMSS>-<short sha>; the newest timestamp wins and is
+# written to sso-ui.yaml as tag@digest. No Receiver: Flux polls every 5 minutes.
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: sso-ui
+  namespace: flux-system
+spec:
+  image: ghcr.io/snskarora/tools/sso-ui
+  interval: 5m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: sso-ui
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: sso-ui
+  filterTags:
+    pattern: '^(?P<ts>[0-9]{14})-[a-f0-9]{7}$'
+    extract: '$ts'
+  policy:
+    numerical:
+      order: asc
+  digestReflectionPolicy: IfNotPresent
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: ory
+  namespace: flux-system
+spec:
+  interval: 5m
+  sourceRef:
+    kind: GitRepository
+    name: lab-image-updates
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        name: fluxcdbot
+        email: fluxcdbot@users.noreply.github.com
+      messageTemplate: 'ory: deploy {{range .Changed.Changes}}{{.NewValue}} {{end}}'
+    push:
+      branch: main
+  update:
+    path: ./apps/homelab/ory
+    strategy: Setters

@@ -1,0 +1,90 @@
+# Our consent, sign-out and token-hook service (tools repo, folder sso-ui). The image line is
+# rewritten by Flux image automation (automation.yaml). Secret sso-ui-secrets comes from
+# scripts/16-ory-secrets.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sso-ui
+  namespace: ory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sso-ui
+  template:
+    metadata:
+      labels:
+        app: sso-ui
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sso-ui
+          image: ghcr.io/snskarora/tools/sso-ui:00000000000000-0000000 # {"$imagepolicy": "flux-system:sso-ui"}
+          ports:
+            - name: http
+              containerPort: 3000
+            - name: hook
+              containerPort: 3001
+          env:
+            - name: SSO_PUBLIC_URL
+              value: https://auth.sanskararora.in
+            - name: KRATOS_PUBLIC_URL
+              value: http://kratos-public.ory.svc.cluster.local
+            - name: KRATOS_ADMIN_URL
+              value: http://kratos-admin.ory.svc.cluster.local
+            - name: HYDRA_ADMIN_URL
+              value: http://hydra-admin.ory.svc.cluster.local:4445
+            - name: TOKEN_HOOK_KEY_FILE
+              value: /secrets/tokenHookKey
+            - name: SSO_LINKS
+              value: Home=https://sanskararora.in,Notes=https://notes.sanskararora.in
+          volumeMounts:
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: secrets
+          secret:
+            secretName: sso-ui-secrets
+            defaultMode: 0444
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sso-ui
+  namespace: ory
+spec:
+  selector:
+    app: sso-ui
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+    - name: hook
+      port: 3001
+      targetPort: hook

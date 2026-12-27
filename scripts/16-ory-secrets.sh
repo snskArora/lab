@@ -78,6 +78,7 @@ value hydra-system   '["hydra","secrets","system"]'   32
 value hydra-cookie   '["hydra","secrets","cookie"]'   32
 value ui-cookie      '["login_ui","cookie_secret"]'   32
 value ui-csrf        '["login_ui","csrf_secret"]'     32
+value hook-key       '["sso_ui","token_hook_key"]'   32
 [[ $(wc -c < "$TMP/kratos-cipher") -eq 32 ]] || die ".ory.kratos.secrets.cipher must be exactly 32 characters"
 
 ask github-id     '["github","client_id"]'     "GitHub OAuth App client ID" 0
@@ -89,6 +90,9 @@ printf '%s' 'local claims = std.extVar("claims"); { identity: { traits: {} } }' 
 jq -n --rawfile id "$TMP/github-id" --rawfile secret "$TMP/github-secret" --rawfile mapper "$TMP/mapper" \
   '[{id: "github", provider: "github", label: "GitHub", client_id: $id, client_secret: $secret, mapper_url: ("base64://" + $mapper), scope: []}]' \
   > "$TMP/oidc-providers"
+
+# Hydra sends this header to sso-ui's token hook; sso-ui holds the bare key.
+{ printf 'Bearer '; cat "$TMP/hook-key"; } > "$TMP/hook-auth"
 
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
@@ -102,10 +106,11 @@ apply() { # apply <secret name> <key=file>...
 
 apply kratos-secrets dsn="$TMP/dsn-kratos" secretsDefault="$TMP/kratos-default" secretsCookie="$TMP/kratos-cookie" \
   secretsCipher="$TMP/kratos-cipher" oidcProviders="$TMP/oidc-providers"
-apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secretsCookie="$TMP/hydra-cookie"
+apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secretsCookie="$TMP/hydra-cookie" tokenHookAuth="$TMP/hook-auth"
 apply login-ui-secrets cookieSecret="$TMP/ui-cookie" csrfSecret="$TMP/ui-csrf"
+apply sso-ui-secrets tokenHookKey="$TMP/hook-key"
 
 save '.ory |= ((. // {}) | .issuer = "https://auth.sanskararora.in" | .github.callback = "https://auth.sanskararora.in/self-service/methods/oidc/callback/github")'
 echo "Ory secrets recorded in $FILE (section .ory, mode 600, gitignored)."
 echo "Pods read these at start: after changing a value, restart with"
-echo "    kubectl -n $NS rollout restart deploy/kratos deploy/hydra deploy/login-ui"
+echo "    kubectl -n $NS rollout restart deploy/kratos deploy/hydra deploy/login-ui deploy/sso-ui"

@@ -6,5 +6,7 @@ resources:
   - kratos.yaml
   - hydra.yaml
   - login-ui.yaml
+  - sso-ui.yaml
+  - automation.yaml
   - routes.yaml
   - networkpolicy.yaml

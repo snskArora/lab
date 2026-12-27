@@ -60,6 +60,27 @@ spec:
         - name: login-ui
           port: 80
 ---
+# Our own service takes consent and sign-out; exact paths win over the login UI's catch-all.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: sso-ui
+  namespace: ory
+spec:
+  parentRefs:
+    - name: envoy-public-gateway
+      namespace: envoy-gateway-system
+  hostnames:
+    - auth.sanskararora.in
+  rules:
+    - matches:
+        - path: { type: Exact, value: /consent }
+        - path: { type: Exact, value: /logout }
+        - path: { type: PathPrefix, value: /sso-ui }
+      backendRefs:
+        - name: sso-ui
+          port: 80
+---
 # Kratos and Hydra have no rate limiting or lockout of their own. Limits are per visitor IP
 # (CF-Connecting-IP, see the public Gateway's ClientTrafficPolicy).
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -104,4 +125,26 @@ spec:
                 value: 0.0.0.0/0
           limit:
             requests: 120
+            unit: Minute
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: sso-ui-rate-limit
+  namespace: ory
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: sso-ui
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - clientSelectors:
+            - sourceCIDR:
+                type: Distinct
+                value: 0.0.0.0/0
+          limit:
+            requests: 60
             unit: Minute

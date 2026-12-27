@@ -50,11 +50,14 @@ spec:
   tokenEndpointAuthMethod: client_secret_basic
   skipConsent: true
   secretName: myapp-oidc
+  metadata:
+    allowed_groups: [myapp, admins]
 ```
 
 - `redirectUris` must match exactly what the app sends: scheme, host, path. A mismatch is the most common failure.
 - The app's namespace must be in hydra-maester's `enabledNamespaces` list (in the Ory HelmRelease); otherwise the object is ignored.
 - `skipConsent: true` only removes the click. The consent gate still runs.
+- `metadata.allowed_groups` is the consent gate's list: only people in one of these groups get tokens for this app. Leave it out and nobody gets in. The app or the Gateway still checks groups itself; this is the second lock.
 
 ### 2.3 Route it through the public Gateway
 
@@ -164,7 +167,7 @@ To verify before the first use: token format for such clients (opaque by default
 ## 6. Finishing checklist
 
 - [ ] Client in git, namespace in `enabledNamespaces`, Secret created.
-- [ ] Client listed in the consent gate with its allowed groups.
+- [ ] `metadata.allowed_groups` set on the client.
 - [ ] Route on the public Gateway, tunnel route applied, old `.lab` name redirects.
 - [ ] NetworkPolicy: only Envoy (or vmauth) reaches the pods.
 - [ ] Not logged in -> redirected to `auth.sanskararora.in`.

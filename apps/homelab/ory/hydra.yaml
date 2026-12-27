@@ -35,6 +35,12 @@ spec:
           memory: 128Mi
         limits:
           memory: 512Mi
+      extraEnv:
+        - name: OAUTH2_TOKEN_HOOK_AUTH_CONFIG_VALUE
+          valueFrom:
+            secretKeyRef:
+              name: hydra-secrets
+              key: tokenHookAuth
     hydra:
       dev: false
       automigration:
@@ -55,6 +61,7 @@ spec:
           login: https://auth.sanskararora.in/login
           consent: https://auth.sanskararora.in/consent
           logout: https://auth.sanskararora.in/logout
+          post_logout_redirect: https://auth.sanskararora.in/login
           error: https://auth.sanskararora.in/error
           identity_provider:
             url: http://kratos-admin.ory.svc.cluster.local
@@ -69,3 +76,10 @@ spec:
           access_token: opaque
         oauth2:
           expose_internal_errors: false
+          token_hook:
+            url: http://sso-ui.ory.svc.cluster.local:3001/hooks/token
+            auth:
+              type: api_key
+              config:
+                in: header
+                name: Authorization
