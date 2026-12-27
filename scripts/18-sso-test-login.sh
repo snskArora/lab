@@ -17,12 +17,13 @@ Usage: scripts/18-sso-test-login.sh [--groups <g1,g2>] [--scope "<scopes>"]
   --scope    scopes it asks for (default: "openid profile email offline_access")
 
 Open the printed link in a browser and sign in. To see the "No access" page, pass a group you
-are not in (for example --groups nobody) and stop the script with Ctrl-C afterwards.
+are not in (for example --groups nobody); "Back to sso-test (temporary)" on that page ends the
+script with the refusal.
 USAGE
 }
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-for c in jq kubectl curl python3 openssl; do command -v "$c" >/dev/null || die "$c is required"; done
+for c in jq kubectl curl python3 openssl setsid; do command -v "$c" >/dev/null || die "$c is required"; done
 while [[ $# -gt 0 ]]; do
   case $1 in
     --groups) GROUPS_ALLOWED=${2:?}; shift 2 ;;
@@ -38,15 +39,17 @@ HYDRA=""
 CLIENT_ID=""
 cleanup() {
   if [[ -n $CLIENT_ID && -n $HYDRA ]]; then
-    curl -sS -o /dev/null -X DELETE "$HYDRA/admin/clients/$CLIENT_ID" && echo "Temporary app $CLIENT_ID deleted." || echo "WARNING: could not delete the temporary app $CLIENT_ID; delete it by hand." >&2
+    curl -fsS -o /dev/null -X DELETE "$HYDRA/admin/clients/$CLIENT_ID" && echo "Temporary app $CLIENT_ID deleted." || echo "WARNING: could not delete the temporary app $CLIENT_ID; the next run of this script removes it." >&2
   fi
   [[ -n $PF_PID ]] && kill "$PF_PID" 2>/dev/null || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
+trap 'echo; echo "Stopped."; exit 130' INT TERM
 umask 077
 
-kubectl -n "$NS" port-forward --address 127.0.0.1 svc/hydra-admin :4445 > "$TMP/pf.log" 2>&1 &
+# setsid: Ctrl-C must not reach the port-forward, cleanup still needs it to delete the app.
+setsid kubectl -n "$NS" port-forward --address 127.0.0.1 svc/hydra-admin :4445 > "$TMP/pf.log" 2>&1 &
 PF_PID=$!
 for _ in $(seq 75); do
   port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\).*/\1/p' "$TMP/pf.log" | head -n1)
@@ -55,6 +58,11 @@ for _ in $(seq 75); do
 done
 [[ -n ${port:-} ]] || die "could not reach $NS/hydra-admin: $(tr '\n' ' ' < "$TMP/pf.log")"
 HYDRA="http://127.0.0.1:$port"
+
+# Apps left behind by a run that could not clean up.
+curl -fsS "$HYDRA/admin/clients?client_name=sso-test%20%28temporary%29&page_size=100" | jq -r '.[] | select(.client_name == "sso-test (temporary)") | .client_id' | while read -r old; do
+  curl -fsS -o /dev/null -X DELETE "$HYDRA/admin/clients/$old" && echo "Removed leftover temporary app $old."
+done
 
 CB_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 REDIRECT="http://127.0.0.1:$CB_PORT/callback"
@@ -88,6 +96,7 @@ echo
 echo "  $url"
 echo
 echo "Waiting up to 5 minutes for the browser to come back ..."
+echo "(On a refusal page, click \"Back to sso-test (temporary)\" to report it here, or press Ctrl-C.)"
 
 python3 - "$CB_PORT" "$TMP/callback" <<'PY'
 import http.server, sys, time, urllib.parse
