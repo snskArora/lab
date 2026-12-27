@@ -47,6 +47,13 @@ spec:
         parentRefs:
           - name: envoy-homelab-gateway
             namespace: envoy-gateway-system
+      public:
+        enabled: true
+        hostnames:
+          - grafana.sanskararora.in
+        parentRefs:
+          - name: envoy-public-gateway
+            namespace: envoy-gateway-system
 
     grafana.ini:
       server:

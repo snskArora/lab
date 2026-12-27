@@ -10,7 +10,7 @@ import pulumi_cloudflare as cloudflare
 import yaml
 
 RECORD_KEYS = {"name", "type", "content", "proxied"}
-ROUTE_KEYS = {"hostname", "service", "path", "httpHostHeader"}
+ROUTE_KEYS = {"hostname", "service", "path", "httpHostHeader", "matchSNItoHost"}
 SERVICE_APP_KEYS = {"name", "hostname"}
 RATE_KEYS = {"hostname", "requestsPer10s"}
 REDIRECT_KEYS = {"from", "to"}
@@ -75,6 +75,8 @@ def validate(zone, records, routes):
             fail(f"tunnel hostname {host!r} must be lowercase and inside {zone}")
         if "://" not in service and not service.startswith("http_status:"):
             fail(f"tunnel hostname {host}: service {service!r} needs a scheme, e.g. http://name.namespace.svc.cluster.local:80")
+        if "matchSNItoHost" in h and (h["matchSNItoHost"] is not True or not service.startswith("https://")):
+            fail(f"tunnel hostname {host}: matchSNItoHost must be true and needs an https:// service")
         if host in by_name:
             fail(f"tunnel hostname {host} is also in records; the tunnel creates its own CNAME")
         if (host, path) in seen:
@@ -237,8 +239,10 @@ tunnel = cloudflare.ZeroTrustTunnelCloudflared(
 ingresses = []
 for h in routes:
     origin = None
-    if h.get("httpHostHeader"):
-        origin = cloudflare.ZeroTrustTunnelCloudflaredConfigConfigIngressOriginRequestArgs(http_host_header=h["httpHostHeader"])
+    if h.get("httpHostHeader") or h.get("matchSNItoHost"):
+        origin = cloudflare.ZeroTrustTunnelCloudflaredConfigConfigIngressOriginRequestArgs(
+            http_host_header=h.get("httpHostHeader") or None, match_sn_ito_host=h.get("matchSNItoHost") or None,
+        )
     ingresses.append(cloudflare.ZeroTrustTunnelCloudflaredConfigConfigIngressArgs(
         hostname=h["hostname"], service=h["service"], path=h.get("path") or None, origin_request=origin,
     ))

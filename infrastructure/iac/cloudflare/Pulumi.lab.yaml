@@ -14,9 +14,11 @@ config:
     - hostname: www.sanskararora.in
       service: http://main-site.exposed-sites.svc.cluster.local:80
     - hostname: airflow.sanskararora.in
-      service: http://airflow-api-server.airflow.svc.cluster.local:8080
+      service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
+      matchSNItoHost: true
     - hostname: grafana.sanskararora.in
-      service: http://grafana.monitoring.svc.cluster.local:80
+      service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
+      matchSNItoHost: true
     - hostname: notes.sanskararora.in
       service: http://notes-site.exposed-sites.svc.cluster.local:80
     - hostname: hooks.sanskararora.in

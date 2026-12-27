@@ -32,7 +32,7 @@ Python Pulumi program (uv) for the `sanskararora.in` zone: a few DNS records, th
        service: http://grafana.monitoring.svc.cluster.local:80
    ```
 
-   Optional per route: `path` (regex) and `httpHostHeader` (Host header sent to the origin). Several routes may share a hostname with different paths; the hostname gets one CNAME.
+   Optional per route: `path` (regex), `httpHostHeader` (Host header sent to the origin) and `matchSNItoHost: true` (for an `https://` service: cloudflared asks the origin for the visitor's hostname and checks its certificate against it). Apps behind the public Envoy Gateway use `https://envoy-public.envoy-gateway-system.svc.cluster.local:443` with `matchSNItoHost: true`. Several routes may share a hostname with different paths; the hostname gets one CNAME.
 2. `scripts/14-cloudflare.sh preview`, read the diff.
 3. `scripts/14-cloudflare.sh up`. Pulumi shows the plan again and asks before changing anything.
 
