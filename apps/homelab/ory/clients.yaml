@@ -12,7 +12,7 @@ spec:
   secretName: oidc-vmui-metrics
   grantTypes: [authorization_code, refresh_token]
   responseTypes: [code]
-  scope: "openid offline_access"
+  scopeArray: [openid, offline_access]
   tokenEndpointAuthMethod: client_secret_basic
   redirectUris:
     - https://metrics.sanskararora.in/oauth2/callback
@@ -31,7 +31,7 @@ spec:
   secretName: oidc-vmui-logs
   grantTypes: [authorization_code, refresh_token]
   responseTypes: [code]
-  scope: "openid offline_access"
+  scopeArray: [openid, offline_access]
   tokenEndpointAuthMethod: client_secret_basic
   redirectUris:
     - https://logs.sanskararora.in/oauth2/callback

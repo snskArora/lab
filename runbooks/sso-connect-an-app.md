@@ -48,7 +48,7 @@ spec:
   secretName: oidc-myapp
   grantTypes: [authorization_code, refresh_token]
   responseTypes: [code]
-  scope: "openid offline_access"
+  scopeArray: [openid, offline_access]
   tokenEndpointAuthMethod: client_secret_basic
   redirectUris:
     - https://myapp.sanskararora.in/oauth2/callback
