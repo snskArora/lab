@@ -1,0 +1,243 @@
+#!/bin/bash
+# wifi-watchdog: keep the Pi's Wi-Fi uplink alive with nobody home.
+# Runs from cron every 2 minutes as root. Decisions go to the journal:
+#   journalctl -t wifi-watchdog
+#
+# While the gateway does not answer, each run climbs one rung:
+#   wait once -> reconnect (nmcli con up) -> reload the Wi-Fi driver -> reboot
+# A reboot needs several failed runs in a row and a minimum uptime, and it is
+# capped, so a router that is simply switched off cannot reboot the Pi forever.
+#
+# Pause:     sudo touch /etc/wifi-watchdog.disabled   (delete the file to resume)
+# Rehearse:  sudo WD_DRY_RUN=1 /usr/local/sbin/wifi-watchdog   (decides, changes nothing)
+
+set -u
+# cron starts jobs with PATH=/usr/bin:/bin, and modprobe lives in /usr/sbin
+PATH="${WD_TEST_BIN:+$WD_TEST_BIN:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+IFACE=wlan0                            # the uplink interface
+CON=netplan-wlan0-serve                # its NetworkManager profile
+MODULES="brcmfmac_cyw brcmfmac"        # unloaded in this order, then the last one is loaded again; empty = never reload
+SIGNATURE='brcmf.*(-110|sdio error)'   # kernel lines that mean the chip or its bus is not answering
+
+LOCAL_REBOOT_AFTER=3     # fault is on the Pi: reboot after this many failed runs in a row
+LOCAL_MIN_UPTIME=1800    # ...but never within this many seconds of booting
+QUIET_REBOOT_AFTER=10    # cause unknown (the router may just be off): much slower
+QUIET_MIN_UPTIME=3600
+MAX_REBOOTS=3            # stop after this many reboots in a row that never reached the gateway
+UNLOAD_TIMEOUT=45        # seconds to wait for the driver to unload
+
+RUN=${WD_RUN_DIR:-/run/wifi-watchdog}           # tmpfs, cleared at boot: lock and failure counter
+VAR=${WD_VAR_DIR:-/var/lib/wifi-watchdog}       # on disk: the reboot counter only
+LOGDIR=${WD_LOG_DIR:-/var/log/wifi-watchdog}    # on disk: evidence saved before a reload or reboot
+SYSNET=${WD_SYSNET:-/sys/class/net}
+UPTIME_FILE=${WD_UPTIME_FILE:-/proc/uptime}
+DISABLE=${WD_DISABLE_FILE:-/etc/wifi-watchdog.disabled}
+DRY=${WD_DRY_RUN:-0}
+
+[ -e "$DISABLE" ] && exit 0
+STAMP="$RUN/last_reload"                # when the driver was last reloaded (a rehearsal reads the live one)
+[ "$DRY" = 1 ] && RUN="$RUN-dry"        # a rehearsal keeps its own failure counter
+mkdir -p "$RUN" || exit 1
+exec 9>"$RUN/lock"
+flock -n 9 || exit 0                    # the previous run is still working
+
+FAILS=0
+REASON="gateway unreachable"
+
+log() {
+  if [ "$DRY" = 1 ]; then echo "wifi-watchdog: $*"; else logger -t wifi-watchdog -- "$*"; fi
+}
+
+num() {   # a counter read from a file; 0 if the file is missing or damaged
+  local v=""
+  [ -r "$1" ] && read -r v <"$1"
+  case $v in '' | *[!0-9]*) echo 0 ;; *) echo "$v" ;; esac
+}
+
+# Run a command that can block inside the kernel. It does not inherit the lock
+# (9>&-), and we stop waiting for it after $1 seconds (returns 124 if still running).
+bounded() {
+  local limit=$1 pid
+  shift
+  "$@" >/dev/null 2>&1 9>&- &
+  pid=$!
+  for _ in $(seq "$limit"); do
+    kill -0 "$pid" 2>/dev/null || { wait "$pid"; return $?; }
+    sleep 1
+  done
+  kill -0 "$pid" 2>/dev/null || { wait "$pid"; return $?; }
+  return 124
+}
+
+gateway() {   # the gateway DHCP handed out, read from the routing table, not hardcoded
+  ip -4 route show default dev "$IFACE" 2>/dev/null | awk '$1 == "default" && $2 == "via" { print $3; exit }'
+}
+
+gw_ok() {     # true if the gateway answers at least 1 of 5 pings sent out of the uplink
+  local gw=${WD_GW:-}
+  [ -n "$gw" ] || gw=$(gateway)
+  [ -n "$gw" ] || return 1
+  timeout 20 ping -c 5 -W 2 -I "$IFACE" "$gw" >/dev/null 2>&1
+}
+
+nm_state() {  # NetworkManager's state number for the interface: 30 disconnected, 100 connected
+  local s
+  s=$(timeout 10 nmcli -t -f GENERAL.STATE device show "$IFACE" 2>/dev/null)
+  s=${s#*:}
+  echo "${s%% *}"
+}
+
+chip_errors() {   # signature lines since 3 minutes ago, or since the last reload if that is later
+  local now since last
+  now=$(date +%s)
+  since=$((now - 180))
+  last=$(num "$STAMP")
+  # a timestamp from the future means the clock was stepped back: ignore it
+  [ "$last" -gt "$since" ] && [ "$last" -le $((now + 5)) ] && since=$last
+  timeout 20 journalctl -k --no-pager --since "@$since" 2>/dev/null | grep -cE -- "$SIGNATURE"
+}
+
+local_fault() {   # true when the evidence says the problem is on the Pi itself
+  local n
+  if [ ! -e "$SYSNET/$IFACE" ]; then
+    REASON="interface $IFACE is missing"
+    return 0
+  fi
+  n=$(chip_errors)
+  case $n in '' | *[!0-9]*) n=0 ;; esac
+  if [ "$n" -ge 3 ]; then
+    REASON="$n chip or bus timeout lines in the kernel log"
+    return 0
+  fi
+  return 1
+}
+
+snapshot() {  # save evidence to disk first: the journal lives in RAM and a reboot erases it
+  [ "$DRY" = 1 ] && return 0
+  mkdir -p "$LOGDIR" || return 0
+  local f old
+  f="$LOGDIR/$(date +%Y%m%d-%H%M%S)-$1.log"
+  {
+    echo "== $(date)  action: $1  reason: $REASON  failed runs: $FAILS"
+    uptime
+    timeout 10 nmcli device status
+    ip -4 addr show "$IFACE"
+    ip -4 route
+    echo "== kernel: chip lines of the last 15 minutes, first 150 and last 150"
+    timeout 20 journalctl -k --no-pager --since "-15 min" | grep -iE 'brcmf|mmc|sdio' |
+      awk 'NR <= 150 { print; next } { b[NR % 150] = $0 }
+           END { if (NR > 300) print "== ... " NR - 300 " lines omitted ..."
+                 for (i = (NR > 300 ? NR - 149 : 151); i <= NR; i++) print b[i % 150] }'
+    echo "== wpa_supplicant, last 15 minutes"
+    timeout 20 journalctl -u wpa_supplicant --no-pager --since "-15 min" | head -n 200
+    echo "== NetworkManager, last 15 minutes"
+    timeout 20 journalctl -u NetworkManager --no-pager --since "-15 min" | tail -n 200
+    echo "== wifi-watchdog, last 6 hours"
+    timeout 20 journalctl -t wifi-watchdog --no-pager --since "-6 hours" | tail -n 100
+  } >"$f" 2>&1
+  old=$(find "$LOGDIR" -maxdepth 1 -type f -name '*.log' | sort | head -n -20)   # keep the newest 20
+  [ -n "$old" ] && echo "$old" | xargs -r rm -f
+  return 0
+}
+
+reload_driver() {
+  local core=${MODULES##* } rc
+  if [ -z "$MODULES" ]; then
+    log "no driver configured to reload"
+    return 1
+  fi
+  log "reloading the Wi-Fi driver: $REASON"
+  if [ "$DRY" = 1 ]; then
+    log "dry run, would run: modprobe -r $MODULES, then modprobe $core"
+    return 0
+  fi
+  snapshot reload
+  # shellcheck disable=SC2086   # MODULES is a word list on purpose
+  bounded "$UNLOAD_TIMEOUT" modprobe -r $MODULES
+  rc=$?
+  if [ "$rc" -eq 124 ]; then
+    log "driver unload still running after ${UNLOAD_TIMEOUT}s, giving up on this reload"
+    return 1
+  fi
+  sleep 2
+  bounded 30 modprobe "$core" || log "modprobe $core did not finish cleanly"
+  echo $(( $(date +%s) + 1 )) >"$STAMP"   # chip errors older than this no longer count
+  return 0
+}
+
+try_reboot() {   # $1 = minimum uptime in seconds. Returns 1 when a reboot is not allowed.
+  local up n
+  up=$(cut -d. -f1 "$UPTIME_FILE" 2>/dev/null)
+  case $up in '' | *[!0-9]*) up=0 ;; esac
+  if [ "$up" -lt "$1" ]; then
+    log "not rebooting yet: up ${up}s, need $1"
+    return 1
+  fi
+  n=$(num "$VAR/reboots")
+  if [ "$n" -ge "$MAX_REBOOTS" ]; then
+    log "not rebooting: $n watchdog reboots in a row never reached the gateway"
+    return 1
+  fi
+  log "rebooting: $REASON, $FAILS failed runs in a row (watchdog reboot $((n + 1)) of $MAX_REBOOTS)"
+  if [ "$DRY" = 1 ]; then
+    log "dry run, would run: systemctl reboot"
+    return 0
+  fi
+  snapshot reboot
+  mkdir -p "$VAR" && echo $((n + 1)) >"$VAR/reboots"
+  if ! timeout 30 systemctl reboot && ! timeout 30 systemctl reboot --force; then
+    echo "$n" >"$VAR/reboots"
+    log "systemctl reboot failed twice"
+    return 1
+  fi
+  return 0
+}
+
+# ---- one run ----
+
+if gw_ok; then
+  n=$(num "$RUN/fails")
+  [ "$n" -gt 0 ] && log "gateway answers again after $n failed runs"
+  rm -f "$RUN/fails"
+  if [ "$DRY" = 1 ]; then
+    log "gateway answers, nothing to do"
+  elif [ -e "$VAR/reboots" ]; then
+    rm -f "$VAR/reboots"
+  fi
+  exit 0
+fi
+
+FAILS=$(( $(num "$RUN/fails") + 1 ))
+echo "$FAILS" >"$RUN/fails"
+
+if local_fault; then
+  if [ "$FAILS" -ge "$LOCAL_REBOOT_AFTER" ] && try_reboot "$LOCAL_MIN_UPTIME"; then
+    exit 0
+  fi
+  if [ "$FAILS" -le 3 ] || [ $((FAILS % 15)) -eq 0 ]; then
+    reload_driver
+  else
+    log "fault on the Pi persists ($REASON), failed run $FAILS, waiting"
+  fi
+  exit 0
+fi
+
+STATE=$(nm_state)
+if [ "$FAILS" -ge "$QUIET_REBOOT_AFTER" ] && try_reboot "$QUIET_MIN_UPTIME"; then
+  exit 0
+fi
+if [ "$FAILS" -eq 3 ] || [ $((FAILS % 15)) -eq 0 ]; then
+  REASON="gateway unreachable for $FAILS runs with no chip errors"
+  reload_driver
+elif [ "$STATE" = 30 ] || [ "$FAILS" -ge 2 ]; then
+  log "gateway unreachable, NetworkManager state ${STATE:-unknown}, failed run $FAILS: nmcli con up $CON"
+  if [ "$DRY" = 1 ]; then
+    log "dry run, would run: nmcli con up $CON"
+  else
+    timeout 45 nmcli -w 30 con up "$CON" >/dev/null 2>&1
+  fi
+else
+  log "gateway unreachable, NetworkManager state ${STATE:-unknown}, first failed run: waiting for the next one"
+fi
+exit 0
