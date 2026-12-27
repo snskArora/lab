@@ -16,6 +16,10 @@ data:
       # vmauth takes the one with the most claims, so this wins over any narrower two-claim rule.
       - name: metrics-all
         jwt:
+          # Our tokens carry no vm_access claim; without this default vmauth refuses them.
+          default_vm_access_claim:
+            metrics_account_id: 0
+            metrics_project_id: 0
           oidc:
             issuer: https://auth.sanskararora.in
           match_claims:
@@ -38,6 +42,10 @@ data:
       # Full read of all logs.
       - name: logs-all
         jwt:
+          # Our tokens carry no vm_access claim; without this default vmauth refuses them.
+          default_vm_access_claim:
+            metrics_account_id: 0
+            metrics_project_id: 0
           oidc:
             issuer: https://auth.sanskararora.in
           match_claims:
@@ -87,8 +95,6 @@ spec:
             # Health, metrics, flags, reload and profiling only here, never on the proxy port.
             - -httpInternalListenAddr=:8426
             - -loggerFormat=json
-            # Log why a token was refused (never the token itself).
-            - -logInvalidAuthTokens
           ports:
             - name: http
               containerPort: 8427

@@ -111,6 +111,9 @@ To give a group a narrower view, for example metrics of namespace `media` only:
    ```yaml
    - name: metrics-media
      jwt:
+       default_vm_access_claim:
+         metrics_account_id: 0
+         metrics_project_id: 0
        oidc:
          issuer: https://auth.sanskararora.in
        match_claims:
@@ -131,6 +134,8 @@ Rules to keep:
 - When a token matches several entries, vmauth takes the one with the most claims. The `-all` entries carry three (`aud`, `groups`, `iss`), narrower ones two, so someone in both `metrics` and `metrics-media` gets the full view.
 - Two narrow entries must never match the same person: with an equal claim count the choice is random. Keep each person in at most one narrow group per app.
 - Claim values are regular expressions; anchor them with `^` and `$`.
+- Every entry needs `default_vm_access_claim`: our tokens have no `vm_access` claim and vmauth refuses them without the default.
+- To see why vmauth refuses someone, add `-logInvalidAuthTokens` to its args for a short while. It prints the refused token in full, so remove it again afterwards.
 - Check a changed config before pushing (workstation, needs podman):
   ```
   podman run --rm --memory 256m -v "$PWD/auth.yml:/config/auth.yml:ro,Z" docker.io/victoriametrics/vmauth:v1.157.0 -auth.config=/config/auth.yml -dryRun
