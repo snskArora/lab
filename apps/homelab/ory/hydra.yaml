@@ -44,6 +44,10 @@ spec:
           limits:
             memory: 128Mi
         extraEnv:
+          # v0.0.42 scopes its watch from this variable, not from the chart's --namespace flag;
+          # without it the controller lists cluster-wide and is refused.
+          - name: NAMESPACE
+            value: ory
           - name: CLIENT_ID_KEY
             value: client-id
           - name: CLIENT_SECRET_KEY
