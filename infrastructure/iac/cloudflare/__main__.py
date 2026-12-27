@@ -11,6 +11,7 @@ import yaml
 
 RECORD_KEYS = {"name", "type", "content", "proxied"}
 ROUTE_KEYS = {"hostname", "service", "path", "httpHostHeader", "matchSNItoHost"}
+BOOL_KEYS = ("proxied", "matchSNItoHost")
 SERVICE_APP_KEYS = {"name", "hostname"}
 RATE_KEYS = {"hostname", "requestsPer10s"}
 REDIRECT_KEYS = {"from", "to"}
@@ -33,10 +34,11 @@ def check_keys(item, allowed, what):
     if unknown:
         fail(f"{what} {item}: unknown keys {sorted(unknown)} (allowed: {sorted(allowed)})")
     for key, value in item.items():
-        if key != "proxied" and not isinstance(value, str):
+        if key not in BOOL_KEYS and not isinstance(value, str):
             fail(f"{what} {item}: {key} must be a string")
-    if not isinstance(item.get("proxied", False), bool):
-        fail(f"{what} {item}: proxied must be true or false")
+    for key in BOOL_KEYS:
+        if not isinstance(item.get(key, False), bool):
+            fail(f"{what} {item}: {key} must be true or false")
 
 
 def validate(zone, records, routes):
