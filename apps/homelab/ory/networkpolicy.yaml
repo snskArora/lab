@@ -1,0 +1,100 @@
+# Default deny for the namespace, then only the paths the design needs.
+# Public ports: from the public Envoy pods. Admin ports: only between the Ory pods themselves.
+# kubectl port-forward (scripts/17-sso-users.sh) arrives from the node and is not affected.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: ory
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kratos
+  namespace: ory
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kratos
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-public-gateway
+        - podSelector:
+            matchLabels:
+              app: login-ui
+      ports:
+        - port: 4433
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              app: login-ui
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: hydra
+      ports:
+        - port: 4434
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hydra
+  namespace: ory
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hydra
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-public-gateway
+      ports:
+        - port: 4444
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              app: login-ui
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kratos
+      ports:
+        - port: 4445
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: login-ui
+  namespace: ory
+spec:
+  podSelector:
+    matchLabels:
+      app: login-ui
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-public-gateway
+      ports:
+        - port: 3000
+          protocol: TCP

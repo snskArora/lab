@@ -1,0 +1,165 @@
+# Identities, login methods and sessions. Secrets come from scripts/16-ory-secrets.sh (Secret kratos-secrets).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kratos
+  namespace: ory
+spec:
+  interval: 30m
+  timeout: 10m
+  chart:
+    spec:
+      chart: kratos
+      version: "0.65.0"
+      sourceRef:
+        kind: HelmRepository
+        name: ory
+        namespace: flux-system
+  install:
+    remediation: { retries: 3 }
+  test:
+    enable: false
+  values:
+    image:
+      tag: "v26.2.0@sha256:2a13bb8d362c7a7ae33bd7c0f5168aee46921f15c916a06346db91c06dc76643"
+    secret:
+      enabled: false
+      nameOverride: kratos-secrets
+    courier:
+      enabled: false
+    deployment:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+      extraEnv:
+        - name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS
+          valueFrom:
+            secretKeyRef:
+              name: kratos-secrets
+              key: oidcProviders
+    kratos:
+      automigration:
+        enabled: true
+        type: job
+      identitySchemas:
+        identity.person.schema.json: |
+          {
+            "$id": "https://auth.sanskararora.in/schemas/person",
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "title": "Person",
+            "type": "object",
+            "properties": {
+              "traits": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "title": "Username",
+                    "minLength": 3,
+                    "maxLength": 32,
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                    "ory.sh/kratos": {
+                      "credentials": {
+                        "password": { "identifier": true },
+                        "totp": { "account_name": true }
+                      }
+                    }
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "title": "Email",
+                    "maxLength": 320
+                  },
+                  "name": {
+                    "type": "string",
+                    "title": "Name",
+                    "maxLength": 100
+                  }
+                },
+                "required": ["username", "email"],
+                "additionalProperties": false
+              }
+            }
+          }
+      config:
+        serve:
+          public:
+            base_url: https://auth.sanskararora.in/
+          admin:
+            base_url: http://kratos-admin.ory.svc.cluster.local/
+        log:
+          level: info
+          format: json
+          leak_sensitive_values: false
+        cookies:
+          same_site: Lax
+        session:
+          lifespan: 24h
+          whoami:
+            required_aal: highest_available
+        ciphers:
+          algorithm: xchacha20-poly1305
+        identity:
+          default_schema_id: person
+          schemas:
+            - id: person
+              url: file:///etc/config/identity.person.schema.json
+        oauth2_provider:
+          url: http://hydra-admin.ory.svc.cluster.local:4445
+        selfservice:
+          default_browser_return_url: https://auth.sanskararora.in/
+          allowed_return_urls:
+            - https://auth.sanskararora.in
+          methods:
+            password:
+              enabled: true
+              config:
+                min_password_length: 12
+                identifier_similarity_check_enabled: true
+                haveibeenpwned_enabled: true
+                ignore_network_errors: false
+            oidc:
+              enabled: true
+            totp:
+              enabled: true
+              config:
+                issuer: sanskararora.in
+            link:
+              enabled: true
+              config:
+                lifespan: 1h
+            code:
+              enabled: false
+            profile:
+              enabled: false
+            lookup_secret:
+              enabled: false
+            webauthn:
+              enabled: false
+            passkey:
+              enabled: false
+          flows:
+            registration:
+              enabled: false
+            verification:
+              enabled: false
+            recovery:
+              enabled: true
+              use: link
+              ui_url: https://auth.sanskararora.in/recovery
+            login:
+              ui_url: https://auth.sanskararora.in/login
+              lifespan: 10m
+            settings:
+              ui_url: https://auth.sanskararora.in/settings
+              required_aal: highest_available
+              privileged_session_max_age: 15m
+            error:
+              ui_url: https://auth.sanskararora.in/error
+            logout:
+              after:
+                default_browser_return_url: https://auth.sanskararora.in/login

@@ -63,6 +63,16 @@ spec:
         login: true
         passwordSecret:
           name: pg-airflow
+      - name: kratos
+        ensure: present
+        login: true
+        passwordSecret:
+          name: pg-kratos
+      - name: hydra
+        ensure: present
+        login: true
+        passwordSecret:
+          name: pg-hydra
     services:
       additional:
         - selectorType: rw
@@ -99,3 +109,26 @@ spec:
   schemas:
     - name: airflow
       owner: airflow
+---
+# Ory Kratos (identities) and Hydra (OAuth2): one database each, owned by its own role.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: pg-kratos
+  namespace: databases
+spec:
+  cluster:
+    name: pg
+  name: kratos
+  owner: kratos
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: pg-hydra
+  namespace: databases
+spec:
+  cluster:
+    name: pg
+  name: hydra
+  owner: hydra

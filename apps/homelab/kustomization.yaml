@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - cloudflared
   - postgres
+  - ory
   - monitoring
   - airflow
   - exposed_sites

@@ -1,6 +1,6 @@
 # SSO users, groups and roles
 
-Status on 2026-12-27: **draft written from the design, before anything is deployed.** The user script does not exist yet (build step 2); its name and subcommands below are the plan and are corrected here when it lands. Background: `../../sso-architecture.md`.
+Status on 2026-12-27: the user script exists (build step 2) but has not run against a live Kratos yet; the parts about apps (Grafana, Airflow, metrics, logs) describe the design and are corrected as each step lands. Background: `../../sso-architecture.md`.
 
 This repo is public: never write a real email address, username list or GitHub id into this file or any tracked file.
 
@@ -33,18 +33,20 @@ Keep group names opaque and few (about 20 at most): the list travels in a browse
 
 ## 2. Tooling
 
-Planned: `scripts/17-sso-users.sh`, run on the workstation. It talks to the Kratos and Hydra admin APIs through a short-lived `kubectl port-forward`, because those APIs have no route on any Gateway. It never prints a secret and never takes one on the command line.
+`scripts/17-sso-users.sh`, run on the workstation. It talks to the Kratos and Hydra admin APIs through a `kubectl port-forward` on 127.0.0.1 that lives only while the script runs, because those APIs have no route on any Gateway.
 
-| Subcommand (planned) | Does |
+| Subcommand | Does |
 |---|---|
-| `add` | Create an identity: username, email, name, groups, and optionally a GitHub link |
-| `list` / `show <user>` | Identities, their groups, state, whether TOTP is enrolled |
-| `groups <user> --add g --remove g` | Change groups |
-| `link-github <user>` | Add or replace the GitHub link |
-| `reset-totp <user>` | Delete a lost TOTP so the person can enrol again |
-| `reset-password <user>` | Start a new password hand-over |
+| `list` | Everyone: username, state, TOTP, GitHub, groups |
+| `show <user>` | One person in detail |
+| `add <user> --email <email> --groups <g1,g2> [--name <name>] [--github-id <id>]` | Create a person; refuses a taken username, email or GitHub account |
+| `groups <user> [--add g1,g2] [--remove g1,g2]` | Show or change groups |
+| `password-link <user>` | Print a one-time link (1 hour) where they set a new password |
+| `reset-totp <user>` | Delete a lost TOTP and end their sessions |
 | `disable <user>` / `enable <user>` | Off switch, including session and token revocation |
-| `delete <user>` | Remove the identity |
+| `delete <user>` | Remove the person |
+
+A GitHub account can be linked by you at creation (`--github-id`), or later by the person themselves on the settings page while logged in. There is no admin command to change the link afterwards; delete and re-add, or let them do it.
 
 ## 3. Onboarding a person
 
@@ -54,10 +56,14 @@ Planned: `scripts/17-sso-users.sh`, run on the workstation. It talks to the Krat
    curl -s https://api.github.com/users/<github-username> | jq .id
    ```
    Confirm with the person that the profile is theirs.
-3. **Create the identity** with its groups (workstation): `scripts/17-sso-users.sh add`.
+3. **Create the identity** with its groups (workstation):
+   ```
+   scripts/17-sso-users.sh add <username> --email <email> --groups <g1,g2> --name "<name>" --github-id <id>
+   ```
+   Leave `--github-id` out for a password-only person.
 4. **Hand over the first credential.**
    - GitHub sign-in: nothing to hand over. They click "Sign in with GitHub".
-   - Password: how the first password reaches them is an open choice (see the questions of 2026-12-27); this step is written when it is decided.
+   - Password: `scripts/17-sso-users.sh password-link <username>` prints a one-time link, valid for one hour. Send it over a channel you trust; whoever opens it first sets the password. You never see the password.
 5. **They enrol TOTP.** On first login they land on the settings page and scan the QR code with an authenticator app. Until they have, the consent gate refuses every app. TOTP cannot be set up on their behalf.
 6. **Check**: `show <user>` says TOTP is enrolled; they can open exactly the apps their groups allow.
 
@@ -103,8 +109,8 @@ Removing someone from a group in Grafana or Airflow does not end a session that 
 | Lost | Do | Then the person |
 |---|---|---|
 | Phone / TOTP | Verify it is really them over another channel, then `reset-totp <user>` | logs in and is sent to enrol again |
-| Password | `reset-password <user>` | follows the hand-over from onboarding step 4 |
-| GitHub account access | They use their password instead; `link-github` again if the account changed | |
+| Password | `password-link <user>` | opens the link; if they have TOTP they are asked for the code before the password can change |
+| GitHub account access | They use their password instead, and link the new GitHub account on the settings page | |
 | Both factors of an admin | Another admin fixes it; if there is none, the script still works from the workstation, because it uses cluster access, not SSO | |
 
 A reset request is the classic way in for an impostor. Never reset on the strength of a message alone.

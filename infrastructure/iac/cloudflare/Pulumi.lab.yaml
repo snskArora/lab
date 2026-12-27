@@ -19,6 +19,9 @@ config:
     - hostname: grafana.sanskararora.in
       service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
       matchSNItoHost: true
+    - hostname: auth.sanskararora.in
+      service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
+      matchSNItoHost: true
     - hostname: notes.sanskararora.in
       service: http://notes-site.exposed-sites.svc.cluster.local:80
     - hostname: hooks.sanskararora.in

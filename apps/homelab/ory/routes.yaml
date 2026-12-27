@@ -1,0 +1,107 @@
+# auth.sanskararora.in on the public Gateway. Only the public APIs are routed;
+# the admin APIs of Kratos and Hydra have no route anywhere.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kratos-public
+  namespace: ory
+spec:
+  parentRefs:
+    - name: envoy-public-gateway
+      namespace: envoy-gateway-system
+  hostnames:
+    - auth.sanskararora.in
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: /self-service }
+        - path: { type: PathPrefix, value: /sessions }
+        - path: { type: PathPrefix, value: /schemas }
+        - path: { type: PathPrefix, value: /.well-known/ory }
+      backendRefs:
+        - name: kratos-public
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hydra-public
+  namespace: ory
+spec:
+  parentRefs:
+    - name: envoy-public-gateway
+      namespace: envoy-gateway-system
+  hostnames:
+    - auth.sanskararora.in
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: /oauth2 }
+        - path: { type: Exact, value: /.well-known/openid-configuration }
+        - path: { type: Exact, value: /.well-known/jwks.json }
+        - path: { type: Exact, value: /userinfo }
+      backendRefs:
+        - name: hydra-public
+          port: 4444
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: login-ui
+  namespace: ory
+spec:
+  parentRefs:
+    - name: envoy-public-gateway
+      namespace: envoy-gateway-system
+  hostnames:
+    - auth.sanskararora.in
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: / }
+      backendRefs:
+        - name: login-ui
+          port: 80
+---
+# Kratos and Hydra have no rate limiting or lockout of their own. Limits are per visitor IP
+# (CF-Connecting-IP, see the public Gateway's ClientTrafficPolicy).
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: kratos-rate-limit
+  namespace: ory
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: kratos-public
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - clientSelectors:
+            - sourceCIDR:
+                type: Distinct
+                value: 0.0.0.0/0
+          limit:
+            requests: 30
+            unit: Minute
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: hydra-rate-limit
+  namespace: ory
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: hydra-public
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - clientSelectors:
+            - sourceCIDR:
+                type: Distinct
+                value: 0.0.0.0/0
+          limit:
+            requests: 120
+            unit: Minute

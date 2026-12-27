@@ -1,0 +1,85 @@
+# Ory's reference UI (login, TOTP, settings, recovery, consent, error pages). Replaced by our own
+# sso-ui in a later step. Secrets come from scripts/16-ory-secrets.sh (Secret login-ui-secrets).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: login-ui
+  namespace: ory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: login-ui
+  template:
+    metadata:
+      labels:
+        app: login-ui
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: login-ui
+          image: docker.io/oryd/kratos-selfservice-ui-node:v26.2.0@sha256:46a7bac1ad0c67c692b37d0380613fd4618fd751afac2c5314aa8d3ae77ef1f0
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+            - name: KRATOS_PUBLIC_URL
+              value: http://kratos-public.ory.svc.cluster.local
+            - name: KRATOS_BROWSER_URL
+              value: https://auth.sanskararora.in
+            - name: KRATOS_ADMIN_URL
+              value: http://kratos-admin.ory.svc.cluster.local
+            - name: HYDRA_ADMIN_URL
+              value: http://hydra-admin.ory.svc.cluster.local:4445
+            - name: CSRF_COOKIE_NAME
+              value: __Host-auth.sanskararora.in-x-csrf-token
+            - name: COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: login-ui-secrets
+                  key: cookieSecret
+            - name: CSRF_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: login-ui-secrets
+                  key: csrfSecret
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health/alive
+              port: http
+          resources:
+            requests:
+              cpu: 20m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: login-ui
+  namespace: ory
+spec:
+  selector:
+    app: login-ui
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

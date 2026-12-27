@@ -1,0 +1,71 @@
+# OAuth2 / OpenID Connect server. Login is delegated to Kratos, consent to the UI.
+# Secrets come from scripts/16-ory-secrets.sh (Secret hydra-secrets).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: hydra
+  namespace: ory
+spec:
+  interval: 30m
+  timeout: 10m
+  chart:
+    spec:
+      chart: hydra
+      version: "0.65.0"
+      sourceRef:
+        kind: HelmRepository
+        name: ory
+        namespace: flux-system
+  install:
+    remediation: { retries: 3 }
+  test:
+    enable: false
+  values:
+    image:
+      tag: "v26.2.0@sha256:ff67c7fb5f95074fa53374d41151713554960504b340cd3f95b09e65deaea2a9"
+    secret:
+      enabled: false
+      nameOverride: hydra-secrets
+    maester:
+      enabled: false
+    deployment:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+    hydra:
+      dev: false
+      automigration:
+        enabled: true
+        type: job
+      config:
+        log:
+          level: info
+          format: json
+          leak_sensitive_values: false
+        serve:
+          cookies:
+            same_site_mode: Lax
+        urls:
+          self:
+            issuer: https://auth.sanskararora.in
+            public: https://auth.sanskararora.in
+          login: https://auth.sanskararora.in/login
+          consent: https://auth.sanskararora.in/consent
+          logout: https://auth.sanskararora.in/logout
+          error: https://auth.sanskararora.in/error
+          identity_provider:
+            url: http://kratos-admin.ory.svc.cluster.local
+            publicUrl: https://auth.sanskararora.in
+        ttl:
+          access_token: 5m
+          id_token: 5m
+          refresh_token: 24h
+          auth_code: 1m
+          login_consent_request: 15m
+        strategies:
+          access_token: opaque
+        oauth2:
+          expose_internal_errors: false

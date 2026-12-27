@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Secrets for the Ory SSO stack (namespace `ory`). Run on sunny AFTER scripts/07-postgres-secrets.sh
+# and BEFORE Flux applies apps/homelab/ory, and again after any rebuild.
+#
+# passwords.json (repo root, gitignored) is the record, section `.ory`. A value already in the file is
+# reused, anything missing is generated; the GitHub OAuth App's client id and secret are asked for once.
+# The file's values are then applied to the cluster. Nothing secret is printed or put on a command line.
+#
+# Do not rotate kratos.secrets.cipher or hydra.secrets.system by editing the file: data encrypted with
+# the old value (TOTP secrets, Hydra's signing keys) becomes unreadable. Rotation is a separate procedure.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+FILE="$REPO/passwords.json"
+NS=ory
+PG_HOST=pg-rw.databases.svc.cluster.local
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+for c in jq kubectl openssl base64; do command -v "$c" >/dev/null || die "$c is required"; done
+git -C "$REPO" check-ignore -q "$FILE" || die "$FILE is not gitignored; refusing to write passwords there"
+[[ -s $FILE ]] || die "$FILE is missing; run scripts/07-postgres-secrets.sh first"
+jq -e 'type == "object"' "$FILE" >/dev/null 2>&1 || die "$FILE is not a JSON object; fix it by hand. Nothing was changed."
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP" "$FILE.tmp"' EXIT
+umask 077
+chmod 600 "$FILE"
+
+# Only ever writes .ory: the result must leave every other top-level key exactly as it was,
+# and it replaces the file in one rename so an interrupted run can't leave it half written.
+save() {
+  jq "$@" "$FILE" > "$FILE.tmp"
+  [[ $(jq -S 'del(.ory)' "$FILE") == "$(jq -S 'del(.ory)' "$FILE.tmp")" ]] ||
+    die "update would change sections other than ory; nothing was written"
+  mv -f "$FILE.tmp" "$FILE"
+}
+
+# value <jq path under .ory, as a JSON array> <bytes of randomness> -> $TMP/<name>, generated if missing
+value() {
+  local name=$1 path=$2 bytes=$3
+  jq -r --argjson p "$path" '.ory | getpath($p) // empty' "$FILE" | tr -d '\n' > "$TMP/$name"
+  if [[ ! -s $TMP/$name ]]; then
+    openssl rand -hex "$bytes" | tr -d '\n' > "$TMP/$name"
+    # shellcheck disable=SC2016 # $p and $v are jq variables
+    save --argjson p "$path" --rawfile v "$TMP/$name" '.ory |= ((. // {}) | setpath($p; $v))'
+    echo "    generated ${path}"
+  fi
+}
+
+# ask <name> <jq path> <prompt> <silent: 0|1> -> $TMP/<name>, asked for if missing
+ask() {
+  local name=$1 path=$2 prompt=$3 silent=$4 answer
+  jq -r --argjson p "$path" '.ory | getpath($p) // empty' "$FILE" | tr -d '\n' > "$TMP/$name"
+  if [[ ! -s $TMP/$name ]]; then
+    [[ -t 0 ]] || die "$prompt is not in $FILE and there is no terminal to ask on"
+    if [[ $silent == 1 ]]; then read -rsp "$prompt (input hidden): " answer; echo; else read -rp "$prompt: " answer; fi
+    [[ -n $answer ]] || die "empty value for $prompt"
+    printf '%s' "$answer" > "$TMP/$name"
+    unset answer
+    # shellcheck disable=SC2016
+    save --argjson p "$path" --rawfile v "$TMP/$name" '.ory |= ((. // {}) | setpath($p; $v))'
+  fi
+}
+
+for user in kratos hydra; do
+  jq -r --arg u "$user" '.postgres.users[$u] // empty' "$FILE" | tr -d '\n' > "$TMP/pg-$user"
+  [[ -s $TMP/pg-$user ]] || die "no Postgres password for $user in $FILE; run scripts/07-postgres-secrets.sh first"
+  # The passwords are hex (script 07), so they need no URL escaping.
+  grep -Eq '^[A-Za-z0-9]+$' "$TMP/pg-$user" || die "Postgres password for $user has characters that would need URL escaping"
+  { printf 'postgres://%s:' "$user"; cat "$TMP/pg-$user"; printf '@%s:5432/%s?sslmode=require&max_conns=10&max_idle_conns=4' "$PG_HOST" "$user"; } > "$TMP/dsn-$user"
+done
+
+# xchacha20-poly1305 needs exactly 32 characters: 16 random bytes as hex.
+value kratos-default '["kratos","secrets","default"]' 32
+value kratos-cookie  '["kratos","secrets","cookie"]'  32
+value kratos-cipher  '["kratos","secrets","cipher"]'  16
+value hydra-system   '["hydra","secrets","system"]'   32
+value hydra-cookie   '["hydra","secrets","cookie"]'   32
+value ui-cookie      '["login_ui","cookie_secret"]'   32
+value ui-csrf        '["login_ui","csrf_secret"]'     32
+[[ $(wc -c < "$TMP/kratos-cipher") -eq 32 ]] || die ".ory.kratos.secrets.cipher must be exactly 32 characters"
+
+ask github-id     '["github","client_id"]'     "GitHub OAuth App client ID" 0
+ask github-secret '["github","client_secret"]' "GitHub OAuth App client secret" 1
+
+# Kratos reads its sign-in providers from one environment variable holding a JSON list.
+# Registration is off, so the mapper is never used to create anybody; it only has to be valid.
+printf '%s' 'local claims = std.extVar("claims"); { identity: { traits: {} } }' | base64 -w0 > "$TMP/mapper"
+jq -n --rawfile id "$TMP/github-id" --rawfile secret "$TMP/github-secret" --rawfile mapper "$TMP/mapper" \
+  '[{id: "github", provider: "github", label: "GitHub", client_id: $id, client_secret: $secret, mapper_url: ("base64://" + $mapper), scope: []}]' \
+  > "$TMP/oidc-providers"
+
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
+apply() { # apply <secret name> <key=file>...
+  local name=$1 args=() kv
+  shift
+  for kv in "$@"; do args+=(--from-file="$kv"); done
+  kubectl -n "$NS" create secret generic "$name" "${args[@]}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  echo "    applied $NS/$name"
+}
+
+apply kratos-secrets dsn="$TMP/dsn-kratos" secretsDefault="$TMP/kratos-default" secretsCookie="$TMP/kratos-cookie" \
+  secretsCipher="$TMP/kratos-cipher" oidcProviders="$TMP/oidc-providers"
+apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secretsCookie="$TMP/hydra-cookie"
+apply login-ui-secrets cookieSecret="$TMP/ui-cookie" csrfSecret="$TMP/ui-csrf"
+
+save '.ory |= ((. // {}) | .issuer = "https://auth.sanskararora.in" | .github.callback = "https://auth.sanskararora.in/self-service/methods/oidc/callback/github")'
+echo "Ory secrets recorded in $FILE (section .ory, mode 600, gitignored)."
+echo "Pods read these at start: after changing a value, restart with"
+echo "    kubectl -n $NS rollout restart deploy/kratos deploy/hydra deploy/login-ui"
