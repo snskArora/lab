@@ -65,6 +65,23 @@ spec:
             secretKeyRef:
               name: hydra-secrets
               key: tokenHookAuth
+    # Hourly "hydra janitor": removes expired tokens and abandoned login and consent requests.
+    janitor:
+      enabled: true
+      cleanupGrants: true
+      cleanupRequests: true
+      cleanupTokens: true
+    cronjob:
+      janitor:
+        automountServiceAccountToken: false
+        serviceAccount:
+          automountServiceAccountToken: false
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            memory: 256Mi
     hydra:
       dev: false
       automigration:
@@ -85,7 +102,7 @@ spec:
           login: https://auth.sanskararora.in/login
           consent: https://auth.sanskararora.in/consent
           logout: https://auth.sanskararora.in/logout
-          post_logout_redirect: https://auth.sanskararora.in/login
+          post_logout_redirect: https://auth.sanskararora.in/logout
           error: https://auth.sanskararora.in/error
           identity_provider:
             url: http://kratos-admin.ory.svc.cluster.local

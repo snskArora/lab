@@ -98,6 +98,10 @@ cat <<'NEXT'
        ./scripts/08-cloudflare-dns-token.sh
        ./scripts/09-grafana-secrets.sh
        ./scripts/12-airflow-secrets.sh
+       ./scripts/13-site-secrets.sh
+       ./scripts/14-cloudflare.sh tunnel-secret
+       ./scripts/16-ory-secrets.sh
+     (SSO details: runbooks/sso-operations.md)
 
   2. Push this repo, then:
        export GITHUB_TOKEN=<pat>

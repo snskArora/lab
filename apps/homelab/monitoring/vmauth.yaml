@@ -2,7 +2,8 @@
 # The public Gateway forwards the person's ID token as "Authorization: Bearer ..."; vmauth verifies
 # it again on its own (signature keys fetched from the SSO), then picks ONE users entry by the
 # token's claims. Each entry says which paths that kind of person may call and on which backend,
-# and can force filters onto every query. No entry matches = 401. How to add a rule: README.md.
+# and can force filters onto every query. No entry matches = 401. How to add a rule:
+# runbooks/sso-vmauth-rules.md.
 # The config holds no secrets. vmauth re-reads it every 30 s.
 apiVersion: v1
 kind: ConfigMap
@@ -26,10 +27,11 @@ data:
             aud: "^vmui-metrics$"
             groups: "^(metrics|admins)$"
             iss: "^https://auth\\.sanskararora\\.in$"
-        headers:
-          - "Authorization:"
         url_map:
           - src_hosts: ["metrics\\.sanskararora\\.in"]
+            headers:
+              - "Authorization:"
+              - "Cookie:"
             src_paths:
               # vmui calls everything under /prometheus; VictoriaMetrics serves both forms.
               - "(/prometheus)?/vmui(/.*)?"
@@ -37,7 +39,8 @@ data:
               - "(/prometheus)?/api/v1/label/[^/]+/values"
               - "(/prometheus)?/api/v1/status/(tsdb|top_queries|active_queries|metric_names_stats)"
               - "(/prometheus)?/api/v1/export(/csv)?"
-              - "(/prometheus)?/(flags|prettify-query|expand-with-exprs|metric-relabel-debug)"
+              - "/flags"
+              - "(/prometheus)?/(prettify-query|expand-with-exprs|metric-relabel-debug)"
             url_prefix: http://victoria-metrics.monitoring.svc.cluster.local:8428/
 
       # Full read of all logs.
@@ -53,10 +56,11 @@ data:
             aud: "^vmui-logs$"
             groups: "^(logs|admins)$"
             iss: "^https://auth\\.sanskararora\\.in$"
-        headers:
-          - "Authorization:"
         url_map:
           - src_hosts: ["logs\\.sanskararora\\.in"]
+            headers:
+              - "Authorization:"
+              - "Cookie:"
             src_paths:
               - "/select/.*"
             url_prefix: http://victoria-logs.monitoring.svc.cluster.local:9428/

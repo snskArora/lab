@@ -1,6 +1,6 @@
 # Connecting an app or tool to the SSO
 
-Status on 2026-12-28: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Patterns B and C are still drafts from the design (step 5). Background: `../../sso-architecture.md`.
+Status on 2026-12-29: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B is a draft until build step 5 (Grafana and Airflow), pattern C until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 ## 1. Pick the pattern
 
@@ -16,7 +16,7 @@ Rule of thumb: if the app needs to know *who* you are inside it, use B. If it on
 Facts that apply to every pattern:
 
 - Issuer: `https://auth.sanskararora.in`. Discovery document: `https://auth.sanskararora.in/.well-known/openid-configuration`. Keys: `https://auth.sanskararora.in/.well-known/jwks.json`.
-- Claims in the ID token: `sub` (stable user id), `email`, `groups` (list of strings).
+- Claims in the ID token: `sub` (stable user id) and `groups` (list of strings) always; `email` only when the client asks for the `email` scope; `preferred_username` and `name` only with the `profile` scope.
 - Key users on `sub`, never on `email`.
 - Access and ID tokens live 5 minutes. Ask for the `offline_access` scope so the client can refresh.
 - TOTP is already enforced before any token is issued. The app does not need to check it.
@@ -26,7 +26,7 @@ Facts that apply to every pattern:
 
 ### 2.1 Choose who may use it
 
-Decide which groups may open the app. Use an existing group or add one (see `sso-users-and-roles.md`, "Adding a group"). `admins` is allowed everywhere.
+Decide which groups may open the app. Use an existing group or add one (see `sso-users-and-roles.md`, "Adding a group"). Nothing admits `admins` automatically: list `admins` in `allowed_groups` of every client.
 
 The list goes on the client itself (`metadata.allowed_groups`, next section). A client without it is refused for everyone.
 
@@ -34,8 +34,7 @@ The list goes on the client itself (`metadata.allowed_groups`, next section). A 
 
 All clients live in one file, `apps/homelab/ory/clients.yaml`, in namespace `ory`. hydra-maester runs in single-namespace mode there, so it has no access to Secrets anywhere else.
 
-1. Add the client id to `CLIENTS` in `scripts/16-ory-secrets.sh` and run the script (on the workstation). It generates the client secret into `passwords.json` and creates Secret `oidc-<client id>` in `ory` with keys `client-id` and `client-secret`. Do this **before** pushing the client: if the Secret is missing, hydra-maester invents its own id and secret.
-2. Add the client:
+1. Add the client to `apps/homelab/ory/clients.yaml`:
 
 ```yaml
 apiVersion: hydra.ory.sh/v1alpha1
@@ -58,9 +57,21 @@ spec:
     allowed_groups: [myapp, admins]
 ```
 
-3. If the app's policy or pods live in another namespace and must read the Secret (pattern A), add the Secret's name and that namespace to a `ReferenceGrant` in `clients.yaml`.
+2. Run `scripts/16-ory-secrets.sh` **before** pushing. It reads the client names from `clients.yaml`, generates each missing client secret into `passwords.json` and creates Secret `oidc-<client id>` in `ory` with keys `client-id` and `client-secret`. If the Secret is missing when Flux applies the client, hydra-maester invents its own id and secret and the app's login fails.
+   If that happened (the client is in Hydra under a random id): hydra-maester made the Secret itself and owns it, so deleting the client deletes the Secret too. Stop Flux from re-creating the client until the right Secret exists:
+   ```
+   flux suspend kustomization apps
+   kubectl -n ory delete oauth2client <client id>
+   kubectl -n ory get secret oidc-<client id>
+   scripts/16-ory-secrets.sh
+   flux resume kustomization apps
+   ```
+   The `get secret` must answer "not found" before the script runs.
+3. After every change to a client, check that it reached Hydra: `kubectl -n ory logs deploy/hydra-hydra-maester --tail=20` must show no error for it. hydra-maester marks a client Ready even when Hydra refused the change, so the log is the proof, not the status. `scripts/18-sso-test-login.sh` shows what a client really gets.
+4. If the app's policy lives in another namespace and must read the Secret (pattern A), add the Secret's name and that namespace to a `ReferenceGrant` in `clients.yaml`.
 
 - `redirectUris` must match exactly what the app sends: scheme, host, path. A mismatch is the most common failure.
+- Changing a client secret later: `sso-secrets.md`.
 - `postLogoutRedirectUris` must be exactly `https://<host>/`, with the trailing slash: that is what Envoy sends on sign-out.
 - The client id is the object's name; the secret is hex because Envoy sends it without escaping.
 - `metadata.allowed_groups` is the consent gate's list: only people in one of these groups get tokens for this app. Leave it out and nobody gets in. The app or the Gateway still checks groups itself; this is the second lock.
@@ -68,8 +79,14 @@ spec:
 ### 2.3 Route it through the public Gateway
 
 - An `HTTPRoute` with `parentRefs` pointing at the **public** Gateway and hostname `myapp.sanskararora.in`.
-- A tunnel route in `infrastructure/iac/cloudflare/Pulumi.lab.yaml`: `myapp.sanskararora.in -> https://<public gateway service>:443`, then `scripts/14-cloudflare.sh preview` and `up` (on the workstation).
-- If the app had a `.lab` name, make it redirect to the public name.
+- The app's namespace in the public Gateway's `allowedRoutes` list (`infrastructure/configs/envoy-gateway-public.yaml`); routes from other namespaces are ignored.
+- A tunnel route in `infrastructure/iac/cloudflare/Pulumi.lab.yaml`, then `scripts/14-cloudflare.sh preview` and `up`. Without `matchSNItoHost` the tunnel refuses the Gateway's certificate:
+  ```yaml
+  - hostname: myapp.sanskararora.in
+    service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
+    matchSNItoHost: true
+  ```
+- If the app had a `.lab` name, it stays on the LAN Gateway without SSO, as the way in when the internet or the SSO is down (for pattern B: with the app's local admin only).
 - A NetworkPolicy so the app's pods accept traffic only from the Envoy pods and whatever else truly needs them. Without it, anything in the cluster can skip the wall.
 - Route only the paths people need. The wall decides who gets in, the path list decides what they can reach.
 
@@ -143,8 +160,8 @@ Notes:
 - The route must also match `/oauth2/callback` and `/logout`, or those two addresses never reach the policy.
 - The token exchange and the key download stay in-cluster (`http://hydra-public.ory...`); only the browser redirect uses the public name.
 - `/logout` on the app signs the person out of the SSO as a whole, then returns to the app's front page.
-- Envoy forwards the decrypted tokens to the app. If the app should not see them, strip the headers on the route.
-- Finer rules than "in or out" belong behind the wall. For metrics and logs that is vmauth (`apps/homelab/monitoring/vmauth.yaml`): the policy forwards the ID token with `forwardIDToken.header: Authorization`, and vmauth holds one entry per group with its forced filters. How to add one: `apps/homelab/monitoring/README.md`. An app that reads a header can be given a scalar claim (`claimToHeaders`); lists cannot be passed that way.
+- Envoy forwards the decrypted tokens to the app in the `Cookie` header (and in `Authorization` with `forwardIDToken`). An app that does not need them should not get them: vmauth strips both for metrics and logs.
+- Finer rules than "in or out" belong behind the wall. For metrics and logs that is vmauth (`apps/homelab/monitoring/vmauth.yaml`): the policy forwards the ID token with `forwardIDToken.header: Authorization`, and vmauth holds one entry per group with its forced filters. How to add one: `sso-vmauth-rules.md`. An app that reads a header can be given a scalar claim (`claimToHeaders`); lists cannot be passed that way.
 - A removed person keeps access for at most 5 minutes.
 
 ## 4. Pattern B: native OIDC
@@ -154,8 +171,8 @@ Give the app:
 | Setting | Value |
 |---|---|
 | Issuer / discovery | `https://auth.sanskararora.in` |
-| Client id and secret | from the Secret named in `secretName`, mounted as env vars, never written into a values file |
-| Scopes | `openid offline_access` |
+| Client id and secret | from a copy of the client's Secret in the app's own namespace (a pod cannot read a Secret of another namespace; `scripts/16-ory-secrets.sh` creates the copy from step 5 on), mounted as env vars, never written into a values file |
+| Scopes | `openid offline_access email profile` (pattern B apps want the e-mail and a display name; add `email` and `profile` to the client's `scopeArray` too) |
 | Redirect URI | whatever the app documents; register that exact address in the `OAuth2Client` |
 | User id claim | `sub` |
 | Email claim | `email` |
@@ -166,14 +183,14 @@ Then:
 
 1. Map groups to the app's roles in the app's own config. No match must mean no access, not a default role.
 2. Turn off self-registration inside the app, and decide whether "create the user on first login" is on (it has to be for Grafana and Airflow).
-3. Keep one local admin for break-glass, with an email that no SSO user has, and block its login path on the public route so it only works through the LAN Gateway.
+3. Keep one local admin for break-glass, with an email that no SSO user has, and refuse its login path on the public route so that it only works through the LAN Gateway.
 4. Make sure the app sees `X-Forwarded-Proto: https`; otherwise it builds `http://` callback addresses.
 5. Set the app's own session lifetime short enough that removing someone takes effect in reasonable time, or note that removing them also means deleting them in the app.
 
 Specifics for the two apps already planned (filled in with tested config in step 5):
 
-- **Grafana**: `[auth.generic_oauth]`. The redirect address is derived from `root_url` only, so Grafana lives on exactly one hostname. Audiences are separated by org (`org_mapping`), because in the open-source build everyone in an org can query all its data sources.
-- **Airflow**: FAB auth manager, `webserver_config.py` through `apiServer.apiServerConfig`, `AUTH_ROLES_MAPPING`. Keep `[api] base_url` unset. `POST /auth/token` still accepts local passwords: that is the break-glass, and it is blocked on the public name.
+- **Grafana**: `[auth.generic_oauth]`. The redirect address is derived from `root_url` only, so SSO works on exactly one hostname, `grafana.sanskararora.in`. One org for everybody (decided 2026-12-28): in the open-source build everyone in an org can query all its data sources, so letting someone into Grafana means letting them read all metrics and logs. One org per audience (`org_mapping`) is the way to real separation.
+- **Airflow**: FAB auth manager, `webserver_config.py` through `apiServer.apiServerConfig`, `AUTH_ROLES_MAPPING`. Keep `[api] base_url` unset. `POST /auth/token` accepts local passwords, so it has to be refused on the public name together with the login form.
 
 ## 5. Pattern C: machine client
 
@@ -188,14 +205,14 @@ To verify before the first use: token format for such clients (opaque by default
 
 ## 6. Finishing checklist
 
-- [ ] Client in `apps/homelab/ory/clients.yaml`, its name in `CLIENTS` in `scripts/16-ory-secrets.sh`, script run, ReferenceGrant lists its Secret.
+- [ ] Client in `apps/homelab/ory/clients.yaml`, `scripts/16-ory-secrets.sh` run before the push, ReferenceGrant lists its Secret (pattern A).
 - [ ] `metadata.allowed_groups` set on the client.
-- [ ] Route on the public Gateway, tunnel route applied, old `.lab` name redirects.
+- [ ] Route on the public Gateway, tunnel route applied, the `.lab` name still works from the LAN.
 - [ ] NetworkPolicy: only Envoy (or vmauth) reaches the pods.
 - [ ] Not logged in -> redirected to `auth.sanskararora.in`.
 - [ ] Logged in, in the group -> in. Logged in, not in the group -> refused.
 - [ ] A person with no TOTP enrolled gets nothing.
 - [ ] Removing the person from the group cuts access within 5 minutes (A) or at the app's session end (B).
 - [ ] Break-glass works from the LAN and is refused on the public name (B).
-- [ ] Link added to the header/footer list (`my_site` config and `sso-ui`).
+- [ ] Link added to the header/footer list (`my_site` config, and `SSO_LINKS` in `apps/homelab/ory/sso-ui.yaml`).
 - [ ] Decision and implementation notes in `decision.md` / `pad.md`.

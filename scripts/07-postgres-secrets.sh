@@ -5,7 +5,8 @@
 # passwords.json (repo root, gitignored) is the record. For each user: a password already in the file is
 # reused, one that only exists in the cluster is copied into the file, anything missing is generated.
 # The file's values are then applied to the cluster, so editing a password in the file and re-running
-# rotates it (CNPG picks up the change through the cnpg.io/reload label).
+# rotates it (CNPG picks up the change through the cnpg.io/reload label). The kratos and hydra
+# passwords are also inside their connection strings: after changing one, see runbooks/sso-secrets.md.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -43,7 +44,9 @@ for pair in postgres:pg-superuser grafana:pg-grafana airflow:pg-airflow kratos:p
   jq -r --arg u "$user" '.postgres.users[$u] // empty' "$FILE" > "$TMP/pw"
   src="file"
   if [[ ! -s $TMP/pw ]]; then
-    kubectl -n "$NS" get secret "$secret" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d > "$TMP/pw" || true
+    kubectl -n "$NS" get secret "$secret" --ignore-not-found -o jsonpath='{.data.password}' > "$TMP/pw.b64" ||
+      die "the password for $user is not in $FILE and the cluster could not be asked for it; nothing was generated"
+    base64 -d < "$TMP/pw.b64" > "$TMP/pw"
     src="cluster"
   fi
   if [[ ! -s $TMP/pw ]]; then
@@ -66,3 +69,5 @@ done
 
 save '.postgres.host = "postgres.sunny" | .postgres.ip = "10.10.10.3" | .postgres.port = 5432'
 echo "Passwords recorded in $FILE (mode 600, gitignored)."
+echo "If the kratos or hydra password changed: run scripts/16-ory-secrets.sh, then"
+echo "    kubectl -n ory rollout restart deploy/kratos deploy/hydra"

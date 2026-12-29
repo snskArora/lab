@@ -60,7 +60,6 @@ spec:
         - name: vmauth
           port: 8427
     - matches:
-        - path: { type: Exact, value: /prometheus/flags }
         - path: { type: Exact, value: /prometheus/prettify-query }
         - path: { type: Exact, value: /prometheus/expand-with-exprs }
         - path: { type: Exact, value: /prometheus/metric-relabel-debug }

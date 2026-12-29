@@ -32,7 +32,7 @@ VictoriaMetrics re-reads its scrape config every 30 s and discovers pods by itse
 
 ## Logs
 
-Every container's stdout/stderr is collected automatically; apps need nothing. JSON log lines are split into fields (`level`, `msg`, ...) so they can be filtered on directly. From journald, Fluent Bit takes the MicroK8s services (kubelite, containerd, cluster-agent, k8s-dqlite and apiserver-kicker on msi, apiserver-proxy on dell) and kernel messages. It starts at new lines only (no backfill), keeps its read position and a disk buffer in `/var/lib/fluent-bit` on each node, and sends zstd-compressed batches, retrying until VictoriaLogs accepts them.
+Every container's stdout/stderr is collected automatically; apps need nothing. The one exception is a pod annotated `fluentbit.io/exclude: "true"`: today that is `login-ui` in namespace `ory`, whose log prints session cookies (read it with `kubectl -n ory logs deploy/login-ui`). JSON log lines are split into fields (`level`, `msg`, ...) so they can be filtered on directly. From journald, Fluent Bit takes the MicroK8s services (kubelite, containerd, cluster-agent, k8s-dqlite and apiserver-kicker on msi, apiserver-proxy on dell) and kernel messages. It starts at new lines only (no backfill), keeps its read position and a disk buffer in `/var/lib/fluent-bit` on each node, and sends zstd-compressed batches, retrying until VictoriaLogs accepts them.
 
 Search in Grafana -> Explore -> VictoriaLogs, with [LogsQL](https://docs.victoriametrics.com/victorialogs/logsql/):
 
@@ -95,49 +95,10 @@ Datasources: `${datasource}` or the uid `victoriametrics` for metrics, the uid `
 
 - Persistent volume usage panels stay empty: local-path volumes are host directories, which kubelet does not report. Use the `/var/lib/local-path` filesystem panels instead.
 - The public names need an SSO login ([public-sso.yaml](public-sso.yaml)); the `.lab` names do not, so anyone on the LAN can read metrics and logs, and reach the full VictoriaMetrics API.
-- Inside the cluster only the LAN Gateway, vmauth, Grafana, Fluent Bit and VictoriaMetrics' own scraper reach the two stores; the public Gateway reaches only vmauth ([networkpolicy.yaml](networkpolicy.yaml)). A new in-cluster reader or writer must be added there.
+- Inside the cluster only the LAN Gateway, vmauth, Grafana, Fluent Bit and VictoriaMetrics' own scraper reach the two stores; the public Gateway reaches only vmauth ([networkpolicy.yaml](networkpolicy.yaml)). A new in-cluster reader or writer must be added there. A pod can still go around this through the LAN Gateway, whose `.lab` names have no login.
 - No alerting yet, and no log backups (VictoriaLogs keeps 14 days).
 - The Logs board's "error-looking lines" are a heuristic (level field, klog `E` lines, the words error/fatal/panic).
 
 ## Who may read what: vmauth
 
-Public requests pass three locks: the consent gate (may this person use the app at all), the Gateway policy in [public-sso.yaml](public-sso.yaml) (login, token, group), and vmauth in [vmauth.yaml](vmauth.yaml). vmauth checks the token again and picks one `users` entry by the token's claims. The entry decides the backend, the allowed paths, and any filter forced onto every query. No matching entry means 401. Today there are two entries: `metrics-all` (`metrics`, `admins`) and `logs-all` (`logs`, `admins`).
-
-To give a group a narrower view, for example metrics of namespace `media` only:
-
-1. Create the group and add people: `scripts/17-sso-users.sh groups <username> --add metrics-media`.
-2. Let the group through the first two locks: add `metrics-media` to `allowed_groups` of `vmui-metrics` in `../ory/clients.yaml`, and to the `values` of the `allowed-groups` rule in `public-sso.yaml`.
-3. Add an entry in `vmauth.yaml`, with **two** claims (`aud`, `groups`), copying the `url_map` of `metrics-all` and forcing the filter in `url_prefix`:
-   ```yaml
-   - name: metrics-media
-     jwt:
-       default_vm_access_claim:
-         metrics_account_id: 0
-         metrics_project_id: 0
-       oidc:
-         issuer: https://auth.sanskararora.in
-       match_claims:
-         aud: "^vmui-metrics$"
-         groups: "^metrics-media$"
-     headers:
-       - "Authorization:"
-     url_map:
-       - src_hosts: ["metrics\\.sanskararora\\.in"]
-         src_paths: [...same list as metrics-all...]
-         url_prefix: http://victoria-metrics.monitoring.svc.cluster.local:8428/?extra_label=namespace=media
-   ```
-   For logs the forced argument is `extra_filters` or `extra_stream_filters` on the VictoriaLogs `url_prefix`.
-4. Commit and push. vmauth re-reads its config within 30 s of the ConfigMap updating; the person's token carries the new group at their next login or within 5 minutes.
-
-Rules to keep:
-
-- When a token matches several entries, vmauth takes the one with the most claims. The `-all` entries carry three (`aud`, `groups`, `iss`), narrower ones two, so someone in both `metrics` and `metrics-media` gets the full view.
-- Two narrow entries must never match the same person: with an equal claim count the choice is random. Keep each person in at most one narrow group per app.
-- Claim values are regular expressions; anchor them with `^` and `$`.
-- Every entry needs `default_vm_access_claim`: our tokens have no `vm_access` claim and vmauth refuses them without the default.
-- To see why vmauth refuses someone, add `-logInvalidAuthTokens` to its args for a short while. It prints the refused token in full, so remove it again afterwards.
-- Check a changed config before pushing (workstation, needs podman):
-  ```
-  podman run --rm --memory 256m -v "$PWD/auth.yml:/config/auth.yml:ro,Z" docker.io/victoriametrics/vmauth:v1.157.0 -auth.config=/config/auth.yml -dryRun
-  ```
-  with `auth.yml` holding the `auth.yml` block of the ConfigMap. Expect `loaded information about N users` and no error.
+Public requests pass three locks: the consent gate (may this person use the app at all), the Gateway policy in [public-sso.yaml](public-sso.yaml) (login, token, group), and vmauth in [vmauth.yaml](vmauth.yaml), which checks the token again, picks one rule by the token's claims and strips the token before the request goes on to the store. Today there are two rules: full read of metrics (`metrics`, `admins`) and full read of logs (`logs`, `admins`). Giving a group a narrower view: [runbooks/sso-vmauth-rules.md](../../../runbooks/sso-vmauth-rules.md).

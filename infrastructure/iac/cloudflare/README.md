@@ -4,8 +4,8 @@ Python Pulumi program (uv) for the `sanskararora.in` zone: a few DNS records, th
 
 | Managed here | Left as is (by hand in the dashboard) |
 |---|---|
-| `*.lab.sanskararora.in` A 10.10.10.1 (DNS only, Envoy on the LAN) | apex and `www` records |
-| `postgres.sanskararora.in` A 10.10.10.3 (DNS only) | `_domainconnect`, `_dmarc` |
+| `*.lab.sanskararora.in` A 10.10.10.1 (DNS only, Envoy on the LAN) | `_domainconnect`, `_dmarc` |
+| `postgres.sanskararora.in` A 10.10.10.3 (DNS only) | |
 | Tunnel `homelab`, remotely managed (protected: Pulumi refuses to delete it) | `_acme-challenge` TXT records (cert-manager creates and removes them) |
 | The tunnel's routes (hostname, optional path -> in-cluster service) | Workers |
 | A proxied CNAME `<tunnel id>.cfargotunnel.com` for each route's hostname | |
@@ -29,7 +29,8 @@ Python Pulumi program (uv) for the `sanskararora.in` zone: a few DNS records, th
    ```yaml
    lab-cloudflare:tunnelHostnames:
      - hostname: grafana.sanskararora.in
-       service: http://grafana.monitoring.svc.cluster.local:80
+       service: https://envoy-public.envoy-gateway-system.svc.cluster.local:443
+       matchSNItoHost: true
    ```
 
    Optional per route: `path` (regex), `httpHostHeader` (Host header sent to the origin) and `matchSNItoHost: true` (for an `https://` service: cloudflared asks the origin for the visitor's hostname and checks its certificate against it). Apps behind the public Envoy Gateway use `https://envoy-public.envoy-gateway-system.svc.cluster.local:443` with `matchSNItoHost: true`. Several routes may share a hostname with different paths; the hostname gets one CNAME.

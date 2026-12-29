@@ -1,5 +1,5 @@
-# Ory's reference UI (login, TOTP, settings, recovery, consent, error pages). Replaced by our own
-# sso-ui in a later step. Secrets come from scripts/16-ory-secrets.sh (Secret login-ui-secrets).
+# Ory's reference UI (login, TOTP, settings, recovery, error pages), until our own sso-ui replaces it.
+# It gets no admin API: consent and sign-out are served by sso-ui.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,6 +14,9 @@ spec:
     metadata:
       labels:
         app: login-ui
+      annotations:
+        # Its request log prints every header, session cookies included: keep it out of the log store.
+        fluentbit.io/exclude: "true"
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -36,10 +39,6 @@ spec:
               value: http://kratos-public.ory.svc.cluster.local
             - name: KRATOS_BROWSER_URL
               value: https://auth.sanskararora.in
-            - name: KRATOS_ADMIN_URL
-              value: http://kratos-admin.ory.svc.cluster.local
-            - name: HYDRA_ADMIN_URL
-              value: http://hydra-admin.ory.svc.cluster.local:4445
             - name: CSRF_COOKIE_NAME
               value: __Host-auth.sanskararora.in-x-csrf-token
             - name: COOKIE_SECRET

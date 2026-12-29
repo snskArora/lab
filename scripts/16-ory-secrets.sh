@@ -6,20 +6,27 @@
 # reused, anything missing is generated; the GitHub OAuth App's client id and secret are asked for once.
 # The file's values are then applied to the cluster. Nothing secret is printed or put on a command line.
 #
-# Do not rotate kratos.secrets.cipher or hydra.secrets.system by editing the file: data encrypted with
-# the old value (TOTP secrets, Hydra's signing keys) becomes unreadable. Rotation is a separate procedure.
+# Changing a value later: runbooks/sso-secrets.md says what each one protects and how to replace it.
+# Never edit kratos.secrets.cipher or hydra.secrets.system in the file.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 FILE="$REPO/passwords.json"
 NS=ory
 PG_HOST=pg-rw.databases.svc.cluster.local
-# OAuth clients whose Secret this script owns: keep in step with apps/homelab/ory/clients.yaml.
-CLIENTS=(vmui-metrics vmui-logs)
+CLIENTS_FILE="$REPO/apps/homelab/ory/clients.yaml"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 for c in jq kubectl openssl base64; do command -v "$c" >/dev/null || die "$c is required"; done
 git -C "$REPO" check-ignore -q "$FILE" || die "$FILE is not gitignored; refusing to write passwords there"
+
+# One Secret per OAuth2Client in clients.yaml: the client id is the object's name, its Secret oidc-<name>.
+mapfile -t CLIENTS < <(awk '$1 == "secretName:" { print $2 }' "$CLIENTS_FILE" | sed 's/^oidc-//')
+[[ ${#CLIENTS[@]} -gt 0 ]] || die "no OAuth2Client with a secretName found in $CLIENTS_FILE"
+for client in "${CLIENTS[@]}"; do
+  [[ $client =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "unexpected secretName in $CLIENTS_FILE: oidc-$client"
+  grep -qx "  name: $client" "$CLIENTS_FILE" || die "$CLIENTS_FILE: secretName oidc-$client has no OAuth2Client named $client"
+done
 [[ -s $FILE ]] || die "$FILE is missing; run scripts/07-postgres-secrets.sh first"
 jq -e 'type == "object"' "$FILE" >/dev/null 2>&1 || die "$FILE is not a JSON object; fix it by hand. Nothing was changed."
 
@@ -49,6 +56,26 @@ value() {
   fi
 }
 
+# keep <name> <json path> <secret> <key> <bytes>: like value, but a value that exists only in the cluster
+# is copied into the file, and nothing is generated unless the cluster answered that it has none.
+# These two must never be replaced: data stored under them would be unreadable.
+keep() {
+  local name=$1 path=$2 secret=$3 key=$4 bytes=$5
+  jq -r --argjson p "$path" '.ory | getpath($p) // empty' "$FILE" | tr -d '\n' > "$TMP/$name"
+  if [[ ! -s $TMP/$name ]]; then
+    kubectl -n "$NS" get secret "$secret" --ignore-not-found -o "jsonpath={.data.$key}" > "$TMP/$name.b64" ||
+      die "${path} is not in $FILE and the cluster could not be asked for it; nothing was generated"
+    base64 -d < "$TMP/$name.b64" > "$TMP/$name"
+    if [[ -s $TMP/$name ]]; then
+      # shellcheck disable=SC2016 # $p and $v are jq variables
+      save --argjson p "$path" --rawfile v "$TMP/$name" '.ory |= ((. // {}) | setpath($p; $v))'
+      echo "    copied ${path} from the cluster into the file"
+      return 0
+    fi
+  fi
+  value "$name" "$path" "$bytes"
+}
+
 # ask <name> <jq path> <prompt> <silent: 0|1> -> $TMP/<name>, asked for if missing
 ask() {
   local name=$1 path=$2 prompt=$3 silent=$4 answer
@@ -75,8 +102,8 @@ done
 # xchacha20-poly1305 needs exactly 32 characters: 16 random bytes as hex.
 value kratos-default '["kratos","secrets","default"]' 32
 value kratos-cookie  '["kratos","secrets","cookie"]'  32
-value kratos-cipher  '["kratos","secrets","cipher"]'  16
-value hydra-system   '["hydra","secrets","system"]'   32
+keep  kratos-cipher  '["kratos","secrets","cipher"]'  kratos-secrets secretsCipher 16
+keep  hydra-system   '["hydra","secrets","system"]'   hydra-secrets secretsSystem 32
 value hydra-cookie   '["hydra","secrets","cookie"]'   32
 value ui-cookie      '["login_ui","cookie_secret"]'   32
 value ui-csrf        '["login_ui","csrf_secret"]'     32
@@ -112,9 +139,8 @@ apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secre
 apply login-ui-secrets cookieSecret="$TMP/ui-cookie" csrfSecret="$TMP/ui-csrf"
 apply sso-ui-secrets tokenHookKey="$TMP/hook-key"
 
-# One Secret per OAuth client (apps/homelab/ory/clients.yaml). hydra-maester registers the client
-# with exactly these credentials, and Envoy Gateway's oidc policy reads the same Secret. The secret
-# is hex on purpose: Envoy sends it in a Basic header without escaping.
+# hydra-maester registers each client with exactly these credentials, and Envoy Gateway's oidc policy
+# reads the same Secret. The secret is hex on purpose: Envoy sends it in a Basic header without escaping.
 for client in "${CLIENTS[@]}"; do
   value "client-$client" "[\"clients\",\"$client\",\"client_secret\"]" 24
   printf '%s' "$client" > "$TMP/client-id-$client"
@@ -125,3 +151,4 @@ save '.ory |= ((. // {}) | .issuer = "https://auth.sanskararora.in" | .github.ca
 echo "Ory secrets recorded in $FILE (section .ory, mode 600, gitignored)."
 echo "Pods read these at start: after changing a value, restart with"
 echo "    kubectl -n $NS rollout restart deploy/kratos deploy/hydra deploy/login-ui deploy/sso-ui"
+echo "A changed OAuth client secret also needs the client re-registered: see runbooks/sso-secrets.md."

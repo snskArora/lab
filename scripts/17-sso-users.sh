@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# People in the SSO (Ory Kratos): add, list, groups, lost TOTP, password link, disable, delete.
+# People in the SSO (Ory Kratos): add, list, groups, password link, sign-out, lost TOTP, disable, delete.
 # Run on sunny. Guide: runbooks/sso-users-and-roles.md
 #
 # Kratos' and Hydra's admin APIs have no route on any Gateway. This script reaches them through a
-# kubectl port-forward on 127.0.0.1 that lives only while the script runs, so whoever can run it
-# needs cluster access, not an SSO login.
+# kubectl port-forward that lives only while the script runs, so whoever can run it needs cluster
+# access, not an SSO login.
 set -euo pipefail
 
 NS=ory
-GROUP_RE='^[a-z0-9][a-z0-9-]{0,31}$'
+# Port-forwards listen on a random loopback address, so that a page open in a browser cannot find them
+# (other programs running on this machine still can).
+ADDR="127.$((RANDOM % 254 + 1)).$((RANDOM % 254 + 1)).$((RANDOM % 254 + 1))"
+GROUPS_RE='^[a-z0-9][a-z0-9-]{0,31}(,[a-z0-9][a-z0-9-]{0,31})*$'
 USER_RE='^[a-z0-9][a-z0-9._-]{2,31}$'
 
 usage() {
@@ -20,6 +23,7 @@ Usage: scripts/17-sso-users.sh <command>
   add <username> --email <email> --groups <g1,g2> [--name <name>] [--github-id <numeric id>]
   groups <username> [--add <g1,g2>] [--remove <g1,g2>]
   password-link <username>               one-time link (1 hour) to set a new password
+  signout <username> | --all             end sessions and revoke tokens, account stays active
   reset-totp <username>                  delete a lost TOTP and end their sessions
   disable <username>                     switch off, end sessions, revoke tokens
   enable <username>
@@ -30,6 +34,7 @@ USAGE
 }
 
 die() { echo "ERROR: $*" >&2; exit 1; }
+need() { [[ $# -ge 2 ]] || die "$1 needs a value"; }
 for c in jq kubectl curl; do command -v "$c" >/dev/null || die "$c is required"; done
 [[ $# -ge 1 ]] || { usage; exit 1; }
 case $1 in -h|--help|help) usage; exit 0 ;; esac
@@ -47,11 +52,11 @@ umask 077
 # forward <service> <remote port>: sets PORT to the local end
 forward() {
   local log="$TMP/pf-$1.log"
-  kubectl -n "$NS" port-forward --address 127.0.0.1 "svc/$1" ":$2" > "$log" 2>&1 &
+  kubectl -n "$NS" port-forward --address "$ADDR" "svc/$1" ":$2" > "$log" 2>&1 &
   PIDS+=($!)
   PORT=""
   for _ in $(seq 75); do
-    PORT=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\).*/\1/p' "$log" | head -n1)
+    PORT=$(sed -n "s/^Forwarding from ${ADDR//./\\.}:\([0-9]*\).*/\1/p" "$log" | head -n1)
     [[ -n $PORT ]] && return 0
     sleep 0.2
   done
@@ -59,12 +64,12 @@ forward() {
 }
 
 forward kratos-admin 80
-KRATOS="http://127.0.0.1:$PORT"
+KRATOS="http://$ADDR:$PORT"
 HYDRA=""
 hydra() { # started only by the commands that need it
   [[ -n $HYDRA ]] && return 0
   forward hydra-admin 4445
-  HYDRA="http://127.0.0.1:$PORT"
+  HYDRA="http://$ADDR:$PORT"
 }
 
 # call <method> <url> [json file]: body on stdout, dies on an HTTP error
@@ -75,14 +80,16 @@ call() {
   else
     code=$(curl -sS -o "$TMP/out" -w '%{http_code}' -X "$method" "$url")
   fi
-  [[ $code =~ ^2 ]] || die "$method ${url#http://127.0.0.1:*/} -> HTTP $code: $(head -c 400 "$TMP/out")"
+  [[ $code =~ ^2 ]] || die "$method ${url#http://*/} -> HTTP $code: $(head -c 400 "$TMP/out")"
   cat "$TMP/out"
 }
-# Same, but a 404 is fine (nothing to delete).
+# Same, but a 404 is fine (nothing to delete). Returns 1 on any other answer.
 call_lenient() {
   local code
-  code=$(curl -sS -o "$TMP/out" -w '%{http_code}' -X "$1" "$2")
-  [[ $code =~ ^2 || $code == 404 ]] || echo "    warning: $1 ${2#http://127.0.0.1:*/} -> HTTP $code" >&2
+  code=$(curl -sS -o "$TMP/out" -w '%{http_code}' -X "$1" "$2") || code=000
+  [[ $code =~ ^2 || $code == 404 ]] && return 0
+  echo "    FAILED: $1 ${2#http://*/} -> HTTP $code" >&2
+  return 1
 }
 
 all_identities() {
@@ -99,10 +106,7 @@ id_of() {
 }
 
 check_groups() {
-  local g
-  for g in $(tr ',' ' ' <<< "$1"); do
-    [[ $g =~ $GROUP_RE ]] || die "not a valid group name: $g (lowercase letters, digits, dashes)"
-  done
+  [[ -z $1 || $1 =~ $GROUPS_RE ]] || die "not a valid group list: '$1' (names of lowercase letters, digits and dashes, separated by single commas)"
 }
 
 describe() { # one identity JSON on stdin
@@ -117,12 +121,16 @@ describe() { # one identity JSON on stdin
          "created:  \(.created_at)"'
 }
 
-revoke_everything() { # sessions in Kratos, logins and consents (refresh tokens) in Hydra
+# Sessions in Kratos first, then logins and consents (refresh tokens) in Hydra. Returns 1 if anything is left.
+revoke_everything() {
+  local failed=0
+  call_lenient DELETE "$KRATOS/admin/identities/$ID/sessions" || failed=1
   hydra
-  call_lenient DELETE "$KRATOS/admin/identities/$ID/sessions"
-  call_lenient DELETE "$HYDRA/admin/oauth2/auth/sessions/consent?subject=$ID&all=true"
-  call_lenient DELETE "$HYDRA/admin/oauth2/auth/sessions/login?subject=$ID"
+  call_lenient DELETE "$HYDRA/admin/oauth2/auth/sessions/consent?subject=$ID&all=true" || failed=1
+  call_lenient DELETE "$HYDRA/admin/oauth2/auth/sessions/login?subject=$ID" || failed=1
+  return "$failed"
 }
+NOT_REVOKED="not everything was revoked (see above); run the command again"
 
 cmd=$1
 shift
@@ -152,10 +160,10 @@ case $cmd in
     email="" name="" groups="" github=""
     while [[ $# -gt 0 ]]; do
       case $1 in
-        --email) email=${2:-}; shift 2 ;;
-        --name) name=${2:-}; shift 2 ;;
-        --groups) groups=${2:-}; shift 2 ;;
-        --github-id) github=${2:-}; shift 2 ;;
+        --email) need "$@"; email=$2; shift 2 ;;
+        --name) need "$@"; name=$2; shift 2 ;;
+        --groups) need "$@"; groups=$2; shift 2 ;;
+        --github-id) need "$@"; github=$2; shift 2 ;;
         *) die "unknown option $1" ;;
       esac
     done
@@ -170,8 +178,8 @@ case $cmd in
       die "that email already belongs to someone (apps would merge the two accounts)"
     if [[ -n $github ]]; then
       for id in $(jq -r '.[].id' "$TMP/all.json"); do
-        call GET "$KRATOS/admin/identities/$id?include_credential=oidc" |
-          jq -e --arg s "$github" '[.credentials.oidc.config.providers[]? | select(.provider == "github" and .subject == $s)] | length == 0' >/dev/null ||
+        call GET "$KRATOS/admin/identities/$id?include_credential=oidc" > "$TMP/cred.json"
+        jq -e --arg s "$github" '[.credentials.oidc.config.providers[]? | select(.provider == "github" and .subject == $s)] | length == 0' "$TMP/cred.json" >/dev/null ||
           die "that GitHub account is already linked to someone"
       done
     fi
@@ -198,8 +206,8 @@ case $cmd in
     add="" remove=""
     while [[ $# -gt 0 ]]; do
       case $1 in
-        --add) add=${2:-}; shift 2 ;;
-        --remove) remove=${2:-}; shift 2 ;;
+        --add) need "$@"; add=$2; shift 2 ;;
+        --remove) need "$@"; remove=$2; shift 2 ;;
         *) die "unknown option $1" ;;
       esac
     done
@@ -214,7 +222,7 @@ case $cmd in
       ((.metadata_public.groups // []) + ($a | split(",")) - ($r | split(",")) | map(select(. != "")) | unique) as $g
       | [{ op: "add", path: "/metadata_public", value: ((.metadata_public // {}) + { groups: $g }) }]' "$TMP/one.json" > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" | jq -r '"groups: \((.metadata_public.groups // []) | join(", "))"'
-    echo "Gateway-protected apps follow within 5 minutes; Grafana and Airflow at the person's next login there."
+    echo "Gateway-protected apps follow within 5 minutes. Grafana and Airflow are not connected to the SSO yet."
     ;;
 
   password-link)
@@ -235,9 +243,24 @@ case $cmd in
     id_of "$1"
     read -rp "Delete the TOTP of $1? Have you verified it is really them, over another channel? [y/N] " ok
     [[ $ok == y || $ok == Y ]] || die "nothing changed"
-    call_lenient DELETE "$KRATOS/admin/identities/$ID/credentials/totp"
-    revoke_everything
+    call_lenient DELETE "$KRATOS/admin/identities/$ID/credentials/totp" || die "the TOTP was not deleted; nothing else was changed"
+    revoke_everything || die "the TOTP is deleted, but $NOT_REVOKED"
     echo "TOTP deleted and sessions ended. Until they enrol a new one, nothing opens for them."
+    ;;
+
+  signout)
+    [[ $# -eq 1 ]] || die "usage: signout <username> | --all"
+    if [[ $1 == --all ]]; then
+      all_identities
+      failed=0
+      for ID in $(jq -r '.[].id' "$TMP/all.json"); do revoke_everything || failed=1; done
+      [[ $failed == 0 ]] || die "$NOT_REVOKED"
+      echo "Everyone is signed out: sessions ended and tokens revoked. Gateway-protected apps follow within 5 minutes."
+    else
+      id_of "$1"
+      revoke_everything || die "$NOT_REVOKED"
+      echo "$1 is signed out everywhere: sessions ended and tokens revoked. Gateway-protected apps follow within 5 minutes."
+    fi
     ;;
 
   disable)
@@ -245,9 +268,9 @@ case $cmd in
     id_of "$1"
     echo '[{ "op": "replace", "path": "/state", "value": "inactive" }]' > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" >/dev/null
-    revoke_everything
+    revoke_everything || die "$1 is inactive, but $NOT_REVOKED"
     echo "$1 is inactive; sessions ended and tokens revoked. Gateway-protected apps follow within 5 minutes."
-    echo "Grafana and Airflow keep an open session until it expires: disable the user there too for an immediate cut."
+    echo "Grafana and Airflow are not connected to the SSO yet: a local account there is not affected."
     ;;
 
   enable)
@@ -263,7 +286,7 @@ case $cmd in
     id_of "$1"
     read -rp "Delete $1 for good? Type the username to confirm: " ok
     [[ $ok == "$1" ]] || die "nothing changed"
-    revoke_everything
+    revoke_everything || die "$1 was not deleted: $NOT_REVOKED"
     call DELETE "$KRATOS/admin/identities/$ID" >/dev/null
     echo "$1 deleted."
     ;;

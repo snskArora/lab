@@ -40,6 +40,24 @@ spec:
             secretKeyRef:
               name: kratos-secrets
               key: oidcProviders
+    # Hourly "kratos cleanup sql": removes expired flows and sessions older than 6 hours.
+    cleanup:
+      enabled: true
+      # Upper limit of rows removed per table and run; the chart's default of 100 is less than one
+      # visitor can create in an hour. Not covered: the table of shown errors (runbooks/sso-operations.md).
+      batchSize: 100000
+      sleepTables: 5s
+    cronjob:
+      cleanup:
+        automountServiceAccountToken: false
+        serviceAccount:
+          automountServiceAccountToken: false
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            memory: 256Mi
     kratos:
       automigration:
         enabled: true
@@ -103,6 +121,15 @@ spec:
             required_aal: highest_available
         ciphers:
           algorithm: xchacha20-poly1305
+        # An unknown username waits this long instead of hashing (Kratos reads it from the argon2 block even
+        # with bcrypt), so that the answer takes as long as a real password check: about 215 ms on msi.
+        hashers:
+          algorithm: bcrypt
+          bcrypt:
+            cost: 12
+          argon2:
+            expected_duration: 215ms
+            expected_deviation: 25ms
         identity:
           default_schema_id: person
           schemas:

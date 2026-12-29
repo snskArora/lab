@@ -1,24 +1,30 @@
 # Ory: single sign-on
 
-Kratos (people, passwords, GitHub sign-in, TOTP), Hydra (OAuth2 / OpenID Connect) and a login UI, served on `auth.sanskararora.in` through the public Gateway.
+Kratos (people, passwords, GitHub sign-in, TOTP), Hydra (OAuth2 / OpenID Connect), a login UI and our own consent service, served on `auth.sanskararora.in` through the public Gateway.
 
 | File | What |
 |---|---|
-| [kratos.yaml](kratos.yaml) | Kratos HelmRelease: config and the identity schema (username, email, name) |
-| [hydra.yaml](hydra.yaml) | Hydra HelmRelease: issuer, token lifetimes, where login and consent live |
-| [login-ui.yaml](login-ui.yaml) | Ory's reference UI for login, settings and recovery, until our own replaces it |
+| [kratos.yaml](kratos.yaml) | Kratos: config, the identity schema (username, email, name), hourly cleanup job |
+| [hydra.yaml](hydra.yaml) | Hydra: issuer, token lifetimes, where login and consent live, hourly janitor job; also hydra-maester |
+| [login-ui.yaml](login-ui.yaml) | Ory's reference UI for login, settings and recovery, until our own replaces it. No access to the admin APIs |
 | [sso-ui.yaml](sso-ui.yaml) | Our consent, sign-out and token-hook service (source: `tools` repo, folder `sso-ui`) |
-| [clients.yaml](clients.yaml) | OAuth clients (registered by hydra-maester, which is part of the Hydra release) and the grants that let other namespaces read their Secrets |
+| [clients.yaml](clients.yaml) | The OAuth clients, and the grants that let other namespaces read their Secrets |
 | [automation.yaml](automation.yaml) | Flux image automation: deploys the newest `sso-ui` image |
-| [routes.yaml](routes.yaml) | Public routes and the per-visitor rate limits |
-| [networkpolicy.yaml](networkpolicy.yaml) | Default deny; admin APIs reachable only between the Ory pods |
+| [routes.yaml](routes.yaml) | Public routes, rate limits per visitor address, 404 answers for flows nothing uses yet |
+| [networkpolicy.yaml](networkpolicy.yaml) | Default deny; the admin APIs are reachable only from `sso-ui`, hydra-maester, Kratos and Hydra |
 
-- Databases `kratos` and `hydra`: [../postgres/cluster.yaml](../postgres/cluster.yaml).
-- Secrets: [scripts/16-ory-secrets.sh](../../../scripts/16-ory-secrets.sh) (run after `07-postgres-secrets.sh`, before Flux applies this folder).
-- People and groups: [scripts/17-sso-users.sh](../../../scripts/17-sso-users.sh), guide in [runbooks/sso-users-and-roles.md](../../../runbooks/sso-users-and-roles.md).
-- End-to-end check with a temporary app: [scripts/18-sso-test-login.sh](../../../scripts/18-sso-test-login.sh).
-- Putting an app behind it: [runbooks/sso-connect-an-app.md](../../../runbooks/sso-connect-an-app.md).
+Guides:
 
-Registration is off: nobody can create their own account. The admin APIs have no route on any Gateway.
+- [Connect an app](../../../runbooks/sso-connect-an-app.md)
+- [People and groups](../../../runbooks/sso-users-and-roles.md), with [scripts/17-sso-users.sh](../../../scripts/17-sso-users.sh)
+- [Narrow views of metrics and logs](../../../runbooks/sso-vmauth-rules.md)
+- [Secrets](../../../runbooks/sso-secrets.md), created by [scripts/16-ory-secrets.sh](../../../scripts/16-ory-secrets.sh)
+- [Rollback, rebuild, housekeeping](../../../runbooks/sso-operations.md)
 
-Flux commits new `sso-ui` image tags to this folder (`ory: deploy <image>`, by fluxcdbot), so pull before pushing your own changes.
+Good to know:
+
+- Registration is off: nobody can create their own account. The admin APIs have no route on any Gateway.
+- The databases `kratos` and `hydra` are defined in [../postgres/cluster.yaml](../postgres/cluster.yaml).
+- [scripts/18-sso-test-login.sh](../../../scripts/18-sso-test-login.sh) checks a complete sign-in with a temporary app.
+- Flux commits new `sso-ui` image tags to this folder (`ory: deploy <image>`, by fluxcdbot), so pull before pushing your own changes.
+- Two logs are cut down because they would hold credentials: the login UI's pod log prints session cookies and is not collected (`kubectl -n ory logs deploy/login-ui` shows it), and the public Envoy's access log records paths without their query strings ([envoy-gateway-public.yaml](../../../infrastructure/configs/envoy-gateway-public.yaml)).

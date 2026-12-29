@@ -1,4 +1,4 @@
-# OAuth2Client CRD of hydra-maester v0.0.42, copied from the ory/k8s chart hydra-maester 0.64.0 (crds/).
+# OAuth2Client CRD of hydra-maester v0.0.42, copied from the ory/k8s chart hydra-maester 0.65.0 (crds/).
 # It lives here, not in the Hydra HelmRelease, so it exists before the apps Kustomization applies
 # OAuth2Client objects. Re-copy it when the Hydra chart version in apps/homelab/ory/hydra.yaml changes.
 apiVersion: apiextensions.k8s.io/v1

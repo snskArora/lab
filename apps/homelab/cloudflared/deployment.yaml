@@ -34,8 +34,8 @@ spec:
         - name: cloudflared
           image: cloudflare/cloudflared:2026.11.1@sha256:e613aadbc2d9511785d2e67a86b0c8ac18dd63a3f9af0d06faf04cbfdcb35f2d
           # Remotely-managed tunnel: cloudflared reads TUNNEL_TOKEN from the
-          # environment; hostname -> service routing lives in the Cloudflare
-          # dashboard, not in this repo.
+          # environment; hostname -> service routing is set by
+          # infrastructure/iac/cloudflare (Pulumi.lab.yaml, tunnelHostnames).
           args:
             - tunnel
             - --no-autoupdate

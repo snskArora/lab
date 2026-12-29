@@ -44,6 +44,8 @@ spec:
               value: /secrets/tokenHookKey
             - name: SSO_LINKS
               value: Home=https://sanskararora.in,Notes=https://notes.sanskararora.in
+            - name: SSO_APP_ORIGINS
+              value: https://*.sanskararora.in
           volumeMounts:
             - name: secrets
               mountPath: /secrets

@@ -48,16 +48,19 @@ trap cleanup EXIT
 trap 'echo; echo "Stopped."; exit 130' INT TERM
 umask 077
 
+# The admin API has no login of its own: forward it on a random loopback address, which a page open in a
+# browser cannot guess (other programs running on this machine still can find it).
+ADDR="127.$((RANDOM % 254 + 1)).$((RANDOM % 254 + 1)).$((RANDOM % 254 + 1))"
 # setsid: Ctrl-C must not reach the port-forward, cleanup still needs it to delete the app.
-setsid kubectl -n "$NS" port-forward --address 127.0.0.1 svc/hydra-admin :4445 > "$TMP/pf.log" 2>&1 &
+setsid kubectl -n "$NS" port-forward --address "$ADDR" svc/hydra-admin :4445 > "$TMP/pf.log" 2>&1 &
 PF_PID=$!
 for _ in $(seq 75); do
-  port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\).*/\1/p' "$TMP/pf.log" | head -n1)
+  port=$(sed -n "s/^Forwarding from ${ADDR//./\\.}:\([0-9]*\).*/\1/p" "$TMP/pf.log" | head -n1)
   [[ -n $port ]] && break
   sleep 0.2
 done
 [[ -n ${port:-} ]] || die "could not reach $NS/hydra-admin: $(tr '\n' ' ' < "$TMP/pf.log")"
-HYDRA="http://127.0.0.1:$port"
+HYDRA="http://$ADDR:$port"
 
 # Apps left behind by a run that could not clean up.
 curl -fsS "$HYDRA/admin/clients?client_name=sso-test%20%28temporary%29&page_size=100" | jq -r '.[] | select(.client_name == "sso-test (temporary)") | .client_id' | while read -r old; do
@@ -104,6 +107,8 @@ import http.server, sys, time, urllib.parse
 port, out = int(sys.argv[1]), sys.argv[2]
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    timeout = 2  # a browser may open a spare connection and send nothing on it
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path != "/callback":

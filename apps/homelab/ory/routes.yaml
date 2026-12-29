@@ -1,5 +1,20 @@
 # auth.sanskararora.in on the public Gateway. Only the public APIs are routed;
-# the admin APIs of Kratos and Hydra have no route anywhere.
+# the admin APIs of Kratos and Hydra have no route anywhere. Flows nothing uses yet
+# (Kratos' native-app flows, Hydra's device flow, client registration and
+# built-in fallback pages) answer 404.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: not-found
+  namespace: ory
+spec:
+  directResponse:
+    statusCode: 404
+    contentType: text/plain
+    body:
+      type: Inline
+      inline: "Not found\n"
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -20,6 +35,15 @@ spec:
       backendRefs:
         - name: kratos-public
           port: 80
+    - matches:
+        - path: { type: RegularExpression, value: "/self-service/(login|registration|settings|recovery|verification|logout)/api" }
+        - path: { type: PathPrefix, value: /self-service/fed-cm }
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: not-found
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -41,6 +65,16 @@ spec:
       backendRefs:
         - name: hydra-public
           port: 4444
+    - matches:
+        - path: { type: PathPrefix, value: /oauth2/device }
+        - path: { type: PathPrefix, value: /oauth2/register }
+        - path: { type: PathPrefix, value: /oauth2/fallbacks }
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: not-found
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -56,11 +90,23 @@ spec:
   rules:
     - matches:
         - path: { type: PathPrefix, value: / }
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: X-Frame-Options
+                value: DENY
+              - name: Content-Security-Policy
+                value: "frame-ancestors 'none'"
+              - name: X-Content-Type-Options
+                value: nosniff
+            remove: [X-Powered-By]
       backendRefs:
         - name: login-ui
           port: 80
 ---
-# Our own service takes consent and sign-out; exact paths win over the login UI's catch-all.
+# Our own service takes consent and sign-out. Exact and regex matches win over the login UI's catch-all;
+# the regex also catches /consent/ and /Logout style spellings, which the stock UI would answer itself.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -76,13 +122,15 @@ spec:
     - matches:
         - path: { type: Exact, value: /consent }
         - path: { type: Exact, value: /logout }
+        - path: { type: RegularExpression, value: "(?i)/(consent|logout)(/.*)?" }
         - path: { type: PathPrefix, value: /sso-ui }
       backendRefs:
         - name: sso-ui
           port: 80
 ---
-# Kratos and Hydra have no rate limiting or lockout of their own. Limits are per visitor IP
-# (CF-Connecting-IP, see the public Gateway's ClientTrafficPolicy).
+# Kratos and Hydra have no rate limiting or lockout of their own. Limits are per visitor address
+# (CF-Connecting-IP, see the public Gateway's ClientTrafficPolicy), one rule each for IPv4 and IPv6.
+# Envoy keeps one bucket per path match of a route, so /self-service has its own 30 a minute.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:
@@ -101,6 +149,13 @@ spec:
             - sourceCIDR:
                 type: Distinct
                 value: 0.0.0.0/0
+          limit:
+            requests: 30
+            unit: Minute
+        - clientSelectors:
+            - sourceCIDR:
+                type: Distinct
+                value: "::/0"
           limit:
             requests: 30
             unit: Minute
@@ -126,6 +181,13 @@ spec:
           limit:
             requests: 120
             unit: Minute
+        - clientSelectors:
+            - sourceCIDR:
+                type: Distinct
+                value: "::/0"
+          limit:
+            requests: 120
+            unit: Minute
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
@@ -145,6 +207,13 @@ spec:
             - sourceCIDR:
                 type: Distinct
                 value: 0.0.0.0/0
+          limit:
+            requests: 60
+            unit: Minute
+        - clientSelectors:
+            - sourceCIDR:
+                type: Distinct
+                value: "::/0"
           limit:
             requests: 60
             unit: Minute
