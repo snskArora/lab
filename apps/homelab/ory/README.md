@@ -1,13 +1,13 @@
 # Ory: single sign-on
 
-Kratos (people, passwords, GitHub sign-in, TOTP), Hydra (OAuth2 / OpenID Connect), a login UI and our own consent service, served on `auth.sanskararora.in` through the public Gateway.
+Kratos (people, passwords, GitHub sign-in, TOTP), Hydra (OAuth2 / OpenID Connect), and our own pages and consent service, served on `auth.sanskararora.in` through the public Gateway.
 
 | File | What |
 |---|---|
 | [kratos.yaml](kratos.yaml) | Kratos: config, the identity schema (username, email, name), hourly cleanup job |
 | [hydra.yaml](hydra.yaml) | Hydra: issuer, token lifetimes, where login and consent live, hourly janitor job; also hydra-maester |
-| [login-ui.yaml](login-ui.yaml) | Ory's reference UI for login, settings and recovery, until our own replaces it. No access to the admin APIs |
-| [sso-ui.yaml](sso-ui.yaml) | Our consent, sign-out, token-hook and lookup service (source: `tools` repo, folder `sso-ui`) |
+| [login-ui.yaml](login-ui.yaml) | Ory's reference UI. No route points to it any more; it stays for a quick way back and is removed once our pages have proved themselves |
+| [sso-ui.yaml](sso-ui.yaml) | Our sign-in, settings and session pages, consent, sign-out, token hook and lookup (source: `tools` repo, folder `sso-ui`) |
 | [clients.yaml](clients.yaml) | The OAuth clients, and the grants that let other namespaces read their Secrets |
 | [automation.yaml](automation.yaml) | Flux image automation: deploys the newest `sso-ui` image |
 | [routes.yaml](routes.yaml) | Public routes, rate limits per visitor address, 404 answers for flows nothing uses yet |
