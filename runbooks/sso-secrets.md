@@ -15,7 +15,7 @@ None of the replacements below has been run on this cluster yet. The steps follo
 | Token hook key | `.ory.sso_ui.token_hook_key` | The call from Hydra to `sso-ui` that re-checks every token | Nothing visible, if both pods are restarted together |
 | koshpal's lookup key | `.ory.sso_ui.lookup_koshpal_key` | The `sso-ui` lookup that tells koshpal about a person. A copy is Secret `sso-lookup` in namespace `koshpal` | koshpal cannot check people until both sides run with the new key |
 | OAuth client secret | `.ory.clients.<client id>.client_secret` | One app's login against Hydra | People sign in again on that app |
-| GitHub client secret | `.ory.github.client_secret` | "Sign in with GitHub" | Nothing visible |
+| GitHub client secret | `.ory.github.client_secret` | "Sign in with GitHub", reading a person's verified email addresses (`user:email`) | Nothing visible |
 | Database passwords | `.postgres.users.kratos`, `.postgres.users.hydra` | The two databases | A short interruption while the pods restart |
 | Kratos cookie and default secrets, Hydra cookie secret, login UI secrets | `.ory.kratos.secrets.cookie`, `.default`, `.ory.hydra.secrets.cookie`, `.ory.login_ui.*` | Session cookies and half-finished login flows | Everyone signs in again on `auth.`; apps already open keep working until their session ends |
 | Kratos cipher secret | `.ory.kratos.secrets.cipher` | GitHub tokens of linked accounts stored in the Kratos database | **Do not edit.** Stored values become unreadable |

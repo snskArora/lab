@@ -16,7 +16,7 @@ Rule of thumb: if the app needs to know *who* you are inside it, use B. If it on
 Facts that apply to every pattern:
 
 - Issuer: `https://auth.sanskararora.in`. Discovery document: `https://auth.sanskararora.in/.well-known/openid-configuration`. Keys: `https://auth.sanskararora.in/.well-known/jwks.json`.
-- Claims in the ID token: `sub` (stable user id) and `groups` (list of strings) always; `email` only when the client asks for the `email` scope; `preferred_username` and `name` only with the `profile` scope.
+- Claims in the ID token: `sub` (stable user id) and `groups` (list of strings) always; `email` only when the client asks for the `email` scope (such a client opens only for people with a verified email); `preferred_username` and `name` only with the `profile` scope.
 - Key users on `sub`, never on `email`.
 - Access and ID tokens live 5 minutes. Ask for the `offline_access` scope so the client can refresh.
 - TOTP is already enforced before any token is issued. The app does not need to check it.
@@ -214,7 +214,7 @@ An app that lets people do things without a browser session (SSH keys, access to
 - `200`: `{"sub", "username", "active", "allowed"}`. `allowed` is true only for an active person in one of the groups in the client's `allowed_groups`. It says nothing about TOTP: someone who has not set it up yet, or removed it, can still be `allowed`, but cannot sign in to the app. There is no email, and no way to list people.
 - `404`: there is no such person. `502` or no answer at all: unknown. Refuse, or use an answer that is at most 5 minutes old; never treat it as "not found" or "active".
 - `401`: wrong key. Treat it like `502` and check the key (`sso-secrets.md`). `400`: not exactly one valid username or `sub`; a name with other characters than `a-z 0-9 . _ -` cannot exist here.
-- Store the `sub`, not the username: usernames will be changeable from step 6.
+- Store the `sub`, not the username: people can change their username.
 - The app's OAuth client must be registered (section 2.2) under the id in `LOOKUP_CLIENT`; until then a lookup of an existing person answers `502` (an unknown one already answers `404`).
 - Reachable only from pods labelled `app.kubernetes.io/name: koshpal` in namespace `koshpal` (`apps/homelab/ory/networkpolicy.yaml`).
 

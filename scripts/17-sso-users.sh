@@ -18,7 +18,7 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/17-sso-users.sh <command>
 
-  list                                   everyone: username, state, TOTP, GitHub, groups
+  list [--no-groups]                     everyone, or only people without a group: username, state, TOTP, GitHub, groups
   show <username>                        one person in detail
   add <username> --email <email> --groups <g1,g2> [--name <name>] [--github-id <numeric id>]
   groups <username> [--add <g1,g2>] [--remove <g1,g2>]
@@ -112,7 +112,7 @@ check_groups() {
 describe() { # one identity JSON on stdin
   jq -r '"username: \(.traits.username)",
          "name:     \(.traits.name // "")",
-         "email:    \(.traits.email)",
+         "email:    \(.traits.email)\(if (.metadata_public // {} | has("email_verified") | not) then " (set by the admin)" elif .metadata_public.email_verified == .traits.email then " (verified)" else " (NOT verified)" end)",
          "id:       \(.id)",
          "state:    \(.state)",
          "groups:   \((.metadata_public.groups // []) | join(", "))",
@@ -136,9 +136,13 @@ cmd=$1
 shift
 case $cmd in
   list)
+    [[ $# -eq 0 || ($# -eq 1 && $1 == --no-groups) ]] || die "usage: list [--no-groups]"
     all_identities
+    invites=$(jq '[.[] | select(.state == "inactive" and (.traits.username | startswith("invite-")))] | length' "$TMP/all.json")
     printf '%-20s %-9s %-13s %-11s %s\n' USERNAME STATE TOTP GITHUB GROUPS
-    for id in $(jq -r 'sort_by(.traits.username) | .[].id' "$TMP/all.json"); do
+    for id in $(jq -r --arg only "${1:-}" 'sort_by(.traits.username) | .[]
+        | select((.state == "inactive" and (.traits.username | startswith("invite-"))) | not)
+        | select($only == "" or ((.metadata_public.groups // []) | length == 0)) | .id' "$TMP/all.json"); do
       call GET "$KRATOS/admin/identities/$id" |
         jq -r '[.traits.username, .state,
                 (if (.credentials // {}) | has("totp") then "enrolled" else "NOT enrolled" end),
@@ -146,6 +150,7 @@ case $cmd in
                 ((.metadata_public.groups // []) | join(","))] | @tsv' |
         awk -F'\t' '{ printf "%-20s %-9s %-13s %-11s %s\n", $1, $2, $3, $4, $5 }'
     done
+    echo "Invite links not used yet, expired ones included: $invites (https://auth.sanskararora.in/invites)"
     ;;
 
   show)

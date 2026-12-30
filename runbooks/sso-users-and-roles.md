@@ -37,7 +37,7 @@ Keep group names opaque and few (about 20 at most): the list travels in a browse
 
 | Subcommand | Does |
 |---|---|
-| `list` | Everyone: username, state, TOTP, GitHub, groups |
+| `list [--no-groups]` | Everyone: username, state, TOTP, GitHub, groups. With `--no-groups` only people who have none, such as new sign-ups |
 | `show <user>` | One person in detail |
 | `add <user> --email <email> --groups <g1,g2> [--name <name>] [--github-id <id>]` | Create a person; refuses a taken username, email or GitHub account |
 | `groups <user> [--add g1,g2] [--remove g1,g2]` | Show or change groups |
@@ -50,6 +50,21 @@ Keep group names opaque and few (about 20 at most): the list travels in a browse
 A GitHub account can be linked by you at creation (`--github-id`), or later by the person themselves on the settings page while logged in. There is no admin command to change the link afterwards; delete and re-add, or let them do it.
 
 ## 3. Onboarding a person
+
+### By invite link (the person does the work)
+
+1. Sign in at `https://auth.sanskararora.in` and open **Invite someone**. You need the group `admins`, and a sign-in from the last 15 minutes; otherwise you are asked again.
+2. Create a link and send it over a channel you trust. It is shown once, works for 24 hours and makes one account. Opening it changes nothing, so a chat preview does not use it up. Cancel it on the same page if it went to the wrong place.
+3. The person chooses a username and email, sets a password and sets up an authenticator app. If they stop halfway, the same link lets them continue until the authenticator app is set up. Then it is spent.
+4. They verify their email by linking GitHub in the settings and choosing one of its verified addresses. Until then, apps that ask for an email stay closed.
+5. `scripts/17-sso-users.sh list --no-groups` shows them. Give them groups: `scripts/17-sso-users.sh groups <username> --add <g1,g2>`.
+
+People can change their username, which removes all their groups, and their email, which unlinks GitHub and has to be verified again. Do not rename the only member of `admins`: the script can add the group again, the pages cannot.
+
+### By script (you do the work)
+
+An email you enter here counts as verified.
+
 
 1. **Collect** (over a channel you trust): the username they want, their email, and if they want GitHub sign-in, their GitHub username.
 2. **Look up the numeric GitHub id.** The link is made on this number, not on the username, because usernames can be renamed and re-registered by someone else:

@@ -23,7 +23,7 @@ Guides:
 
 Good to know:
 
-- Registration is off: nobody can create their own account. The admin APIs have no route on any Gateway.
+- Kratos' registration is off. Accounts come from the user script or from an invite link made on `https://auth.sanskararora.in/invites`; people can change their own username and email. The admin APIs have no route on any Gateway.
 - The databases `kratos` and `hydra` are defined in [../postgres/cluster.yaml](../postgres/cluster.yaml).
 - [scripts/18-sso-test-login.sh](../../../scripts/18-sso-test-login.sh) checks a complete sign-in with a temporary app.
 - Flux commits new `sso-ui` image tags to this folder (`ory: deploy <image>`, by fluxcdbot), so pull before pushing your own changes.

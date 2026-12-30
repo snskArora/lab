@@ -156,9 +156,10 @@ ask github-secret '["github","client_secret"]' "GitHub OAuth App client secret" 
 
 # Kratos reads its sign-in providers from one environment variable holding a JSON list.
 # Registration is off, so the mapper is never used to create anybody; it only has to be valid.
+# user:email (read-only) lets sso-ui offer the person's verified addresses.
 printf '%s' 'local claims = std.extVar("claims"); { identity: { traits: {} } }' | base64 -w0 > "$TMP/mapper"
 jq -n --rawfile id "$TMP/github-id" --rawfile secret "$TMP/github-secret" --rawfile mapper "$TMP/mapper" \
-  '[{id: "github", provider: "github", label: "GitHub", client_id: $id, client_secret: $secret, mapper_url: ("base64://" + $mapper), scope: []}]' \
+  '[{id: "github", provider: "github", label: "GitHub", client_id: $id, client_secret: $secret, mapper_url: ("base64://" + $mapper), scope: ["user:email"]}]' \
   > "$TMP/oidc-providers"
 
 # Hydra sends this header to sso-ui's token hook; sso-ui holds the bare key.

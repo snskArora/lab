@@ -163,6 +163,8 @@ spec:
             - https://auth.sanskararora.in/recovery
             - https://auth.sanskararora.in/sessions
             - https://auth.sanskararora.in/welcome
+            - https://auth.sanskararora.in/account
+            - https://auth.sanskararora.in/invites
           methods:
             password:
               enabled: true
