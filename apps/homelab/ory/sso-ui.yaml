@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: sso-ui
-          image: ghcr.io/snskarora/tools/sso-ui:20261230143941-ca8b923@sha256:e0f4f34685c5a9b96aab19c3cb685ab7111e7895245a02f7f59b761b5581905a # {"$imagepolicy": "flux-system:sso-ui"}
+          image: ghcr.io/snskarora/tools/sso-ui:20261230154103-77a3f09@sha256:7a5cf80056b6714902f9b3722f1cfdec1d537c69aeae60f4da16344273fc1c28 # {"$imagepolicy": "flux-system:sso-ui"}
           ports:
             - name: http
               containerPort: 3000
