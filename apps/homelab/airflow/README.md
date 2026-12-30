@@ -4,7 +4,7 @@ Apache Airflow 3.2.2 (official chart 1.22.0) in namespace `airflow`, deployed by
 
 | Piece | Setup |
 |---|---|
-| UI | https://airflow.lab.sanskararora.in on the LAN, https://airflow.sanskararora.in from anywhere (Cloudflare tunnel -> `airflow-api-server`). User `admin`, password in `passwords.json` under `airflow` |
+| UI | https://airflow.lab.sanskararora.in on the LAN, https://airflow.sanskararora.in from anywhere (Cloudflare tunnel -> public Envoy Gateway -> `airflow-api-server`). User `admin`, password in `passwords.json` under `airflow` |
 | Executor | LocalExecutor: tasks run inside the scheduler pod. Pods: api-server, scheduler, dag-processor, statsd, all on msi |
 | Database | CNPG cluster `pg`, database `airflow`, role `airflow`; tables live in schema `airflow` (the role's default search path), over TLS |
 | DAGs | git-sync pulls https://github.com/snskArora/airflow_homeserver_dags (branch `main`, folder `dags/`) every 60 s |

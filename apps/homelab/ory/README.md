@@ -7,7 +7,7 @@ Kratos (people, passwords, GitHub sign-in, TOTP), Hydra (OAuth2 / OpenID Connect
 | [kratos.yaml](kratos.yaml) | Kratos: config, the identity schema (username, email, name), hourly cleanup job |
 | [hydra.yaml](hydra.yaml) | Hydra: issuer, token lifetimes, where login and consent live, hourly janitor job; also hydra-maester |
 | [login-ui.yaml](login-ui.yaml) | Ory's reference UI for login, settings and recovery, until our own replaces it. No access to the admin APIs |
-| [sso-ui.yaml](sso-ui.yaml) | Our consent, sign-out and token-hook service (source: `tools` repo, folder `sso-ui`) |
+| [sso-ui.yaml](sso-ui.yaml) | Our consent, sign-out, token-hook and lookup service (source: `tools` repo, folder `sso-ui`) |
 | [clients.yaml](clients.yaml) | The OAuth clients, and the grants that let other namespaces read their Secrets |
 | [automation.yaml](automation.yaml) | Flux image automation: deploys the newest `sso-ui` image |
 | [routes.yaml](routes.yaml) | Public routes, rate limits per visitor address, 404 answers for flows nothing uses yet |
@@ -27,4 +27,4 @@ Good to know:
 - The databases `kratos` and `hydra` are defined in [../postgres/cluster.yaml](../postgres/cluster.yaml).
 - [scripts/18-sso-test-login.sh](../../../scripts/18-sso-test-login.sh) checks a complete sign-in with a temporary app.
 - Flux commits new `sso-ui` image tags to this folder (`ory: deploy <image>`, by fluxcdbot), so pull before pushing your own changes.
-- Two logs are cut down because they would hold credentials: the login UI's pod log prints session cookies and is not collected (`kubectl -n ory logs deploy/login-ui` shows it), and the public Envoy's access log records paths without their query strings ([envoy-gateway-public.yaml](../../../infrastructure/configs/envoy-gateway-public.yaml)).
+- Three logs are cut down because they would hold credentials: the login UI's pod log prints session cookies and is not collected (`kubectl -n ory logs deploy/login-ui` shows it), and the public Envoy's access log records paths without their query strings ([envoy-gateway-public.yaml](../../../infrastructure/configs/envoy-gateway-public.yaml)). From Kratos' log, Fluent Bit drops `received_cookies` and `expected_token` before storage; `kubectl -n ory logs deploy/kratos` can still show whole session cookies, so do not paste that output anywhere.

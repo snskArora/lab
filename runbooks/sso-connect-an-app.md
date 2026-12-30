@@ -62,12 +62,10 @@ spec:
    ```
    flux suspend kustomization apps
    kubectl -n ory delete oauth2client <client id>
-   kubectl -n ory get secret oidc-<client id>
-   scripts/16-ory-secrets.sh
-   flux resume kustomization apps
+   kubectl -n ory wait --for=delete secret/oidc-<client id> --timeout=60s && scripts/16-ory-secrets.sh && flux resume kustomization apps
    ```
-   The `get secret` must answer "not found" before the script runs.
-3. After every change to a client, check that it reached Hydra: `kubectl -n ory logs deploy/hydra-hydra-maester --tail=20` must show no error for it. hydra-maester marks a client Ready even when Hydra refused the change, so the log is the proof, not the status. `scripts/18-sso-test-login.sh` shows what a client really gets.
+   The script runs only once the old Secret is gone. If the wait times out, do not resume Flux yet: find out why the Secret is still there.
+3. After every change to a client, check that it reached Hydra: `kubectl -n ory logs deploy/hydra-hydra-maester --tail=20` must show no error for it. hydra-maester marks a client Ready even when Hydra refused the change, so the log is the proof, not the status. Then open the app itself. `scripts/18-sso-test-login.sh` tests the sign-in chain with a temporary client of its own, not this client.
 4. If the app's policy lives in another namespace and must read the Secret (pattern A), add the Secret's name and that namespace to a `ReferenceGrant` in `clients.yaml`.
 
 - `redirectUris` must match exactly what the app sends: scheme, host, path. A mismatch is the most common failure.
@@ -203,7 +201,21 @@ For a script or service calling an API behind the SSO, without a person.
 
 To verify before the first use: token format for such clients (opaque by default; the gateway needs JWT, which can be set per client).
 
-## 6. Finishing checklist
+## 6. Asking about someone who is not signed in
+
+An app that lets people do things without a browser session (SSH keys, access tokens, adding a member by name) needs to know whether a person exists, is active and may use the app. `sso-ui` answers that for one person at a time. Only koshpal has access today.
+
+- Address: `http://sso-ui.ory.svc.cluster.local:3002/lookup?username=<name>` or `?sub=<id>`, with `Authorization: Bearer <key>`. The key is `key` in Secret `sso-lookup` in koshpal's namespace, mounted as a file.
+- `200`: `{"sub", "username", "active", "allowed"}`. `allowed` is true only for an active person in one of the groups in the client's `allowed_groups`. It says nothing about TOTP: someone who has not set it up yet, or removed it, can still be `allowed`, but cannot sign in to the app. There is no email, and no way to list people.
+- `404`: there is no such person. `502` or no answer at all: unknown. Refuse, or use an answer that is at most 5 minutes old; never treat it as "not found" or "active".
+- `401`: wrong key. Treat it like `502` and check the key (`sso-secrets.md`). `400`: not exactly one valid username or `sub`; a name with other characters than `a-z 0-9 . _ -` cannot exist here.
+- Store the `sub`, not the username: usernames will be changeable from step 6.
+- The app's OAuth client must be registered (section 2.2) under the id in `LOOKUP_CLIENT`; until then a lookup of an existing person answers `502` (an unknown one already answers `404`).
+- Reachable only from pods labelled `app.kubernetes.io/name: koshpal` in namespace `koshpal` (`apps/homelab/ory/networkpolicy.yaml`).
+
+For a second app, `sso-ui` needs a small change first: it knows one lookup client and one key.
+
+## 7. Finishing checklist
 
 - [ ] Client in `apps/homelab/ory/clients.yaml`, `scripts/16-ory-secrets.sh` run before the push, ReferenceGrant lists its Secret (pattern A).
 - [ ] `metadata.allowed_groups` set on the client.

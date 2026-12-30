@@ -31,6 +31,8 @@ spec:
               containerPort: 3000
             - name: hook
               containerPort: 3001
+            - name: lookup
+              containerPort: 3002
           env:
             - name: SSO_PUBLIC_URL
               value: https://auth.sanskararora.in
@@ -42,6 +44,10 @@ spec:
               value: http://hydra-admin.ory.svc.cluster.local:4445
             - name: TOKEN_HOOK_KEY_FILE
               value: /secrets/tokenHookKey
+            - name: LOOKUP_CLIENT
+              value: koshpal
+            - name: LOOKUP_KEY_FILE
+              value: /secrets/lookupKoshpalKey
             - name: SSO_LINKS
               value: Home=https://sanskararora.in,Notes=https://notes.sanskararora.in
             - name: SSO_APP_ORIGINS
@@ -90,3 +96,6 @@ spec:
     - name: hook
       port: 3001
       targetPort: hook
+    - name: lookup
+      port: 3002
+      targetPort: lookup

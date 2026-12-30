@@ -54,6 +54,18 @@ spec:
         parentRefs:
           - name: envoy-public-gateway
             namespace: envoy-gateway-system
+        # Grafana answers /metrics without a login.
+        additionalRules:
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /metrics
+            filters:
+              - type: ExtensionRef
+                extensionRef:
+                  group: gateway.envoyproxy.io
+                  kind: HTTPRouteFilter
+                  name: not-found
 
     grafana.ini:
       server:

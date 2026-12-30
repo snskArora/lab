@@ -199,6 +199,7 @@ case $cmd in
     # shellcheck disable=SC2016 # $id, $n and $t are jq variables
     save "$KEEP" --arg id "$tunnel_id" --arg n "$tunnel_name" --rawfile t "$TMP/tunnel_token" \
       '.cloudflare.tunnel = {id: $id, name: $n, token: $t}'
+    kubectl create namespace cloudflared --dry-run=client -o yaml | kubectl apply -f - >/dev/null
     kubectl -n cloudflared create secret generic tunnel-token --from-file=token="$TMP/tunnel_token" \
       --dry-run=client -o yaml | kubectl apply -f - >/dev/null
     echo "    .cloudflare.tunnel and Secret cloudflared/tunnel-token now hold the run token of $tunnel_name ($tunnel_id)"

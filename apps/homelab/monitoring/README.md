@@ -13,7 +13,7 @@ Metrics, logs and dashboards for the lab, all in namespace `monitoring` and depl
 
 ## URLs
 
-- Grafana: https://grafana.lab.sanskararora.in (user `admin`, password in `passwords.json` under `grafana`)
+- Grafana: https://grafana.lab.sanskararora.in (user `admin`, password in `passwords.json` under `grafana`). Public: https://grafana.sanskararora.in, with the same local login and no SSO until build step 5, so that password has to be strong.
 - vmui: https://metrics.sanskararora.in, behind the SSO and vmauth (groups `metrics`, `admins`), read paths only. On the LAN, https://metrics.lab.sanskararora.in still opens vmui and the whole API with no login: that is the way in when the internet or the SSO is down.
 - VictoriaLogs UI: https://logs.lab.sanskararora.in (opens the log explorer at `/select/vmui/`), LAN only, no login, for when the internet or the SSO is down. Public: https://logs.sanskararora.in, behind the SSO (groups `logs`, `admins`). Only the UI and the query API (`/select/...`) are routed, so nothing can be written or deleted through it.
 
@@ -65,12 +65,12 @@ A folder holds two kinds of file:
 
 **Build** (Python 3 only, nothing to install), from the repo root:
 
-```bash
-python3 -I scripts/11-dashboards.py            # .py -> .json, regenerate kustomization.yaml, validate
-python3 -I scripts/11-dashboards.py check      # exit 1 if anything is stale or invalid (writes nothing)
-python3 -I scripts/11-dashboards.py --live     # also run every panel query against the cluster
-python3 -I scripts/11-dashboards.py --live homelab-logs   # just one board
-```
+| Command | Does |
+|---|---|
+| `python3 -I scripts/11-dashboards.py` | `.py` -> `.json`, regenerate `kustomization.yaml`, validate |
+| `python3 -I scripts/11-dashboards.py check` | exit 1 if anything is stale or invalid (writes nothing) |
+| `python3 -I scripts/11-dashboards.py --live` | also run every panel query against the cluster |
+| `python3 -I scripts/11-dashboards.py --live homelab-logs` | just one board |
 
 Validation stops the build on invalid JSON, a duplicate uid, a folder over 900 KB (a ConfigMap holds 1 MiB) or a panel pointing at a datasource that does not exist here. `--live` port-forwards to VictoriaMetrics and VictoriaLogs by itself (needs `kubectl` pointed at the lab) and lists empty or failing panels.
 
@@ -94,7 +94,7 @@ Datasources: `${datasource}` or the uid `victoriametrics` for metrics, the uid `
 ## Known gaps
 
 - Persistent volume usage panels stay empty: local-path volumes are host directories, which kubelet does not report. Use the `/var/lib/local-path` filesystem panels instead.
-- The public names need an SSO login ([public-sso.yaml](public-sso.yaml)); the `.lab` names do not, so anyone on the LAN can read metrics and logs, and reach the full VictoriaMetrics API.
+- The public names `metrics.` and `logs.` need an SSO login ([public-sso.yaml](public-sso.yaml)), `grafana.` does not yet; the `.lab` names do not, so anyone on the LAN can read metrics and logs, and reach the full VictoriaMetrics API.
 - Inside the cluster only the LAN Gateway, vmauth, Grafana, Fluent Bit and VictoriaMetrics' own scraper reach the two stores; the public Gateway reaches only vmauth ([networkpolicy.yaml](networkpolicy.yaml)). A new in-cluster reader or writer must be added there. A pod can still go around this through the LAN Gateway, whose `.lab` names have no login.
 - No alerting yet, and no log backups (VictoriaLogs keeps 14 days).
 - The Logs board's "error-looking lines" are a heuristic (level field, klog `E` lines, the words error/fatal/panic).

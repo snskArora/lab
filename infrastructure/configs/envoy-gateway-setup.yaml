@@ -73,7 +73,7 @@ spec:
         namespaces:
           from: All
 ---
-# Browsers already force HTTPS here (HSTS includeSubDomains on sanskararora.in); this covers other clients.
+# Sends plain HTTP requests for the *.lab names to HTTPS.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

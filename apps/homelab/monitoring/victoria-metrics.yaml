@@ -38,6 +38,7 @@ spec:
       extraArgs:
         # Re-read the scrape config from its ConfigMap, so changes from git apply without a restart.
         promscrape.configCheckInterval: 30s
+        http.disableCORS: "true"
       # LAN only (*.lab), no login: the way in when the internet or the SSO is down. The public name
       # with the SSO login wall is in public-sso.yaml.
       route:
@@ -47,6 +48,11 @@ spec:
             namespace: envoy-gateway-system
         hostnames:
           - metrics.lab.sanskararora.in
+        # Without this any website opened in a browser on the LAN could read the answers.
+        filters:
+          - type: ResponseHeaderModifier
+            responseHeaderModifier:
+              remove: [Access-Control-Allow-Origin]
       scrape:
         enabled: true
         config:

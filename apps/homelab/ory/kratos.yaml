@@ -34,7 +34,16 @@ spec:
           memory: 128Mi
         limits:
           memory: 512Mi
+      # Postgres can take minutes after a node restart; both services wait for it by themselves.
+      startupProbe:
+        initialDelaySeconds: 1
+        periodSeconds: 2
+        timeoutSeconds: 2
+        failureThreshold: 150
+        successThreshold: 1
       extraEnv:
+        - name: SQA_OPT_OUT
+          value: "true"
         - name: SELFSERVICE_METHODS_OIDC_CONFIG_PROVIDERS
           valueFrom:
             secretKeyRef:
@@ -117,19 +126,22 @@ spec:
           same_site: Lax
         session:
           lifespan: 24h
+          # The prefix makes browsers accept this cookie only from auth. itself, not from a sibling hostname.
+          cookie:
+            name: __Host-ory_kratos_session
           whoami:
             required_aal: highest_available
         ciphers:
           algorithm: xchacha20-poly1305
-        # An unknown username waits this long instead of hashing (Kratos reads it from the argon2 block even
-        # with bcrypt), so that the answer takes as long as a real password check: about 215 ms on msi.
+        # An unknown username waits this long (read from the argon2 block even with bcrypt): about as long as
+        # a real password check on msi. Accounts without a password still answer faster.
         hashers:
           algorithm: bcrypt
           bcrypt:
             cost: 12
           argon2:
             expected_duration: 215ms
-            expected_deviation: 25ms
+            expected_deviation: 1ms
         identity:
           default_schema_id: person
           schemas:
@@ -140,7 +152,13 @@ spec:
         selfservice:
           default_browser_return_url: https://auth.sanskararora.in/
           allowed_return_urls:
-            - https://auth.sanskararora.in
+            # Each with a path: the bare origin would also let "https:\\other.site" through (Kratos v26.2.0).
+            - https://auth.sanskararora.in/consent
+            - https://auth.sanskararora.in/login
+            - https://auth.sanskararora.in/settings
+            - https://auth.sanskararora.in/recovery
+            - https://auth.sanskararora.in/sessions
+            - https://auth.sanskararora.in/welcome
           methods:
             password:
               enabled: true

@@ -13,6 +13,7 @@ None of the replacements below has been run on this cluster yet. The steps follo
 | Secret | Path in `passwords.json` | Protects | What replacing it does |
 |---|---|---|---|
 | Token hook key | `.ory.sso_ui.token_hook_key` | The call from Hydra to `sso-ui` that re-checks every token | Nothing visible, if both pods are restarted together |
+| koshpal's lookup key | `.ory.sso_ui.lookup_koshpal_key` | The `sso-ui` lookup that tells koshpal about a person. A copy is Secret `sso-lookup` in namespace `koshpal` | koshpal cannot check people until both sides run with the new key |
 | OAuth client secret | `.ory.clients.<client id>.client_secret` | One app's login against Hydra | People sign in again on that app |
 | GitHub client secret | `.ory.github.client_secret` | "Sign in with GitHub" | Nothing visible |
 | Database passwords | `.postgres.users.kratos`, `.postgres.users.hydra` | The two databases | A short interruption while the pods restart |
@@ -20,7 +21,7 @@ None of the replacements below has been run on this cluster yet. The steps follo
 | Kratos cipher secret | `.ory.kratos.secrets.cipher` | GitHub tokens of linked accounts stored in the Kratos database | **Do not edit.** Stored values become unreadable |
 | Hydra system secret | `.ory.hydra.secrets.system` | Hydra's signing keys and other data stored in its database | **Do not edit.** Hydra can no longer read its keys |
 
-TOTP secrets are not protected by any of these: Kratos stores them in plain form in its database. Database access is what protects them.
+TOTP secrets are not protected by any of these: Kratos stores them in plain form in its database. Database access is what protects them. The same goes for a new password typed on the settings page more than 15 minutes after signing in: Kratos keeps it in plain form until the person has signed in again, or for up to about 7.5 hours if they do not.
 
 ## Procedures
 
@@ -36,6 +37,15 @@ kubectl -n ory rollout status deploy/sso-ui
 
 Until both pods run with the new key, token requests are refused (the safe direction). Check with `scripts/18-sso-test-login.sh`.
 
+### koshpal's lookup key
+
+```
+( umask 077; jq 'del(.ory.sso_ui.lookup_koshpal_key)' passwords.json > passwords.json.tmp && mv passwords.json.tmp passwords.json )
+scripts/16-ory-secrets.sh
+kubectl -n ory rollout restart deploy/sso-ui
+kubectl -n koshpal rollout restart deploy
+```
+
 ### OAuth client secret
 
 hydra-maester registers a client once and does not notice a changed Secret, so the client has to be registered again.
@@ -49,6 +59,18 @@ kubectl -n ory get oauth2client
 ```
 
 Deleting the object removes the client and its tokens from Hydra; Flux puts the object back and hydra-maester registers it with the new secret. Between the two, logins to that app fail. Afterwards open the app once and sign in.
+
+### GitHub OAuth App (new or replaced)
+
+On GitHub: Settings -> Developer settings -> OAuth Apps -> New OAuth App. Homepage `https://auth.sanskararora.in`; redirect URI, exactly and without a wildcard: `https://auth.sanskararora.in/self-service/methods/oidc/callback/github`; device flow off. Generate a client secret, then:
+
+```
+( umask 077; jq 'del(.ory.github.client_id, .ory.github.client_secret)' passwords.json > passwords.json.tmp && mv passwords.json.tmp passwords.json )
+scripts/16-ory-secrets.sh
+kubectl -n ory rollout restart deploy/kratos
+```
+
+The script asks for both values. People stay linked, because the link is their GitHub account number.
 
 ### GitHub client secret
 
@@ -81,6 +103,8 @@ Script 07 changes the password in Postgres; script 16 rebuilds the connection st
 ( umask 077; jq 'del(.ory.kratos.secrets.cookie, .ory.kratos.secrets.default, .ory.hydra.secrets.cookie, .ory.login_ui)' passwords.json > passwords.json.tmp && mv passwords.json.tmp passwords.json )
 scripts/16-ory-secrets.sh
 kubectl -n ory rollout restart deploy/kratos deploy/hydra deploy/login-ui
+kubectl -n ory rollout status deploy/kratos
+kubectl -n ory rollout status deploy/hydra
 scripts/17-sso-users.sh signout --all
 ```
 

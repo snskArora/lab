@@ -75,7 +75,7 @@ With no SMTP yet there is no self-service recovery. When SMTP arrives with alert
 | Change | How | Takes effect |
 |---|---|---|
 | Add to / remove from a group | `groups <user> --add/--remove` | `metrics.` and `logs.`: within 5 minutes, at the next token refresh. Grafana and Airflow: written here when step 5 has been tested |
-| Change what a group means in one tool | Edit that tool's mapping in git (table in section 1), commit, let Flux apply | When the pod reloads |
+| Change what a group means in one tool | Edit that tool's mapping in git (table in section 1), commit, let Flux apply | Once Flux has applied it: `allowed_groups` at the next token refresh (within 5 minutes), the Gateway policy within seconds, vmauth within about a minute. No restart. Grafana and Airflow: written here in step 5 |
 | Give one person something nobody else has | Make a group for it. Do not write rules on a single user id; they are invisible later |  |
 
 ## 5. Adding a group
@@ -96,8 +96,8 @@ With no SMTP yet there is no self-service recovery. When SMTP arrives with alert
 
 | Tool | Finest boundary available in open source | How |
 |---|---|---|
-| VictoriaMetrics | Per label set | vmauth forces `extra_label` / `extra_filters` per group; a group cannot widen its own query |
-| VictoriaLogs | Per stream / field filter | vmauth forces `extra_stream_filters` / `extra_filters` per group |
+| VictoriaMetrics | Per label set | vmauth forces a filter per group that the group cannot widen, if it is written as in `sso-vmauth-rules.md` |
+| VictoriaLogs | Per log stream (namespace, pod, container, node) | vmauth forces `extra_stream_filters` per group (`sso-vmauth-rules.md`) |
 | Grafana | Org, then folder and dashboard | One org per audience with data sources that point at vmauth with that audience's filters. Per-data-source permissions and custom roles are Enterprise only. Not set up: the decision for step 5 is one org |
 | Airflow | Per DAG, per action | Custom FAB roles + `access_control` on each DAG |
 | Any gateway-wall app | Path and method | Envoy `authorization` rules |
@@ -124,7 +124,8 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 ## 9. Sign-in trouble
 
 - "Signed in as someone else" or an error page right after logging in, on a browser another person used before: the browser still holds the earlier person's remembered login. Open `https://auth.sanskararora.in/logout`, press the button, then sign in again.
-- "Set up two-step verification": the account has no TOTP yet. Enrol it on the settings page; the app opens afterwards.
+- "Set up two-step verification": the account has no TOTP yet, or it was removed on the settings page. Enrol it on the settings page; the app opens afterwards.
+- "An email containing a recovery link has been sent" on the recovery page: no email is ever sent, there is no mail server. The person has to ask you for a `password-link <user>`.
 - "No access to <app>": the account is in none of the app's groups. `groups <user> --add <group>`.
 
 ## 10. Admin hygiene
@@ -133,5 +134,21 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 - The break-glass admins in Grafana and Airflow are not SSO users. Their passwords live in `passwords.json`. From step 5 they work only on the LAN; until then also on the public names.
 - Cluster access (kubectl on the workstation) is above all of this: whoever has it can call the admin APIs. That is why the user script needs no SSO login, and why the workstation is part of the trust boundary.
 - Review `list` now and then: people with no TOTP enrolled, people in `admins`.
-- After any suspicion that a session cookie or token leaked: `signout --all`. Everyone signs in again; nothing else is lost.
+- After any suspicion that a session cookie or token leaked: `signout --all`. Everyone signs in again. That ends sessions only: whoever held a session less than 15 minutes old could also have set a new password, TOTP or GitHub link. So check the person afterwards as in section 11.
 - Secrets and how to replace them: `sso-secrets.md`.
+
+## 11. An account may have been taken over
+
+1. `signout <user>`.
+2. `show <user>`: `github:` shows the number of the linked GitHub account. Compare it with the person's own: `curl -s https://api.github.com/users/<github-username> | jq .id`.
+3. Ask the person, over another channel, to sign in with their own password or GitHub account and their own code.
+
+If the number is wrong, or their password or code no longer works, do not repair the account: `reset-totp` alone leaves a foreign password or GitHub link in place. Note the email, name and groups from `show`, then (groups separated by commas, without spaces):
+
+```
+scripts/17-sso-users.sh delete <user>
+scripts/17-sso-users.sh add <user> --email <email> --groups <groups> --name "<name>"
+scripts/17-sso-users.sh password-link <user>
+```
+
+The person sets a new password and enrols TOTP in the same sitting. They get a new account id: `metrics.` and `logs.` do not care, but apps that store the id (Grafana and Airflow from step 5, koshpal) see a new user. Not run yet.

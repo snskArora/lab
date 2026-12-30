@@ -26,6 +26,8 @@ spec:
       # so the volume is larger than the cap.
       retentionPeriod: 14d
       retentionDiskSpaceUsage: 10
+      extraArgs:
+        http.disableCORS: "true"
       nodeSelector:
         kubernetes.io/hostname: msi
       persistentVolume:
@@ -50,6 +52,11 @@ spec:
             namespace: envoy-gateway-system
         hostnames:
           - logs.lab.sanskararora.in
+        # Without this any website opened in a browser on the LAN could read the answers.
+        filters:
+          - type: ResponseHeaderModifier
+            responseHeaderModifier:
+              remove: [Access-Control-Allow-Origin]
         matches:
           - path:
               type: PathPrefix

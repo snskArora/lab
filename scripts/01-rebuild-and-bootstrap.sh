@@ -106,8 +106,10 @@ cat <<'NEXT'
   2. Push this repo, then:
        export GITHUB_TOKEN=<pat>
        flux bootstrap github --owner=snskarora \
-         --repository=homelab-gitops --branch=main \
-         --path=clusters/homelab --personal
+         --repository=lab --branch=main \
+         --path=clusters/homelab --personal --private=false \
+         --components-extra=image-reflector-controller,image-automation-controller
+       git pull        # bootstrap may have committed
 
   3. ./scripts/03-graceful-shutdown.sh       # BOTH nodes -- do not skip
 

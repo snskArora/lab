@@ -8,6 +8,9 @@
 #
 # Changing a value later: runbooks/sso-secrets.md says what each one protects and how to replace it.
 # Never edit kratos.secrets.cipher or hydra.secrets.system in the file.
+#
+# --recover: passwords.json was lost while the cluster still runs. Copies every value that is missing from
+# the file back from the cluster's Secrets instead of generating it.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,6 +18,9 @@ FILE="$REPO/passwords.json"
 NS=ory
 PG_HOST=pg-rw.databases.svc.cluster.local
 CLIENTS_FILE="$REPO/apps/homelab/ory/clients.yaml"
+RECOVER=0
+[[ ${1:-} == --recover ]] && RECOVER=1 && shift
+[[ $# -eq 0 ]] || { echo "Usage: scripts/16-ory-secrets.sh [--recover]" >&2; exit 1; }
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 for c in jq kubectl openssl base64; do command -v "$c" >/dev/null || die "$c is required"; done
@@ -44,10 +50,39 @@ save() {
   mv -f "$FILE.tmp" "$FILE"
 }
 
+# Where the cluster keeps each value: "<secret> <key>".
+declare -A LIVE=(
+  [kratos-default]="kratos-secrets secretsDefault" [kratos-cookie]="kratos-secrets secretsCookie"
+  [hydra-cookie]="hydra-secrets secretsCookie" [ui-cookie]="login-ui-secrets cookieSecret"
+  [ui-csrf]="login-ui-secrets csrfSecret" [hook-key]="sso-ui-secrets tokenHookKey"
+  [lookup-koshpal]="sso-ui-secrets lookupKoshpalKey"
+  [github-id]="kratos-secrets oidcProviders" [github-secret]="kratos-secrets oidcProviders"
+)
+for client in "${CLIENTS[@]}"; do LIVE[client-$client]="oidc-$client client-secret"; done
+
+# recover <name> <json path>: with --recover, the cluster's value into $TMP/<name> and the file
+recover() {
+  local name=$1 path=$2 secret key
+  [[ $RECOVER == 1 && -n ${LIVE[$name]:-} ]] || return 0 # keep() looks up its two itself
+  read -r secret key <<< "${LIVE[$name]}"
+  kubectl -n "$NS" get secret "$secret" --ignore-not-found -o "jsonpath={.data.$key}" > "$TMP/live.b64" ||
+    die "the cluster could not be asked for ${path}; nothing was generated for it"
+  base64 -d < "$TMP/live.b64" > "$TMP/$name"
+  [[ -s $TMP/$name ]] || return 0
+  case $name in
+    github-id) jq -j '.[] | select(.id == "github") | .client_id' "$TMP/$name" > "$TMP/live"; mv "$TMP/live" "$TMP/$name" ;;
+    github-secret) jq -j '.[] | select(.id == "github") | .client_secret' "$TMP/$name" > "$TMP/live"; mv "$TMP/live" "$TMP/$name" ;;
+  esac
+  # shellcheck disable=SC2016 # $p and $v are jq variables
+  save --argjson p "$path" --rawfile v "$TMP/$name" '.ory |= ((. // {}) | setpath($p; $v))'
+  echo "    copied ${path} from the cluster into the file"
+}
+
 # value <jq path under .ory, as a JSON array> <bytes of randomness> -> $TMP/<name>, generated if missing
 value() {
   local name=$1 path=$2 bytes=$3
   jq -r --argjson p "$path" '.ory | getpath($p) // empty' "$FILE" | tr -d '\n' > "$TMP/$name"
+  [[ -s $TMP/$name ]] || recover "$name" "$path"
   if [[ ! -s $TMP/$name ]]; then
     openssl rand -hex "$bytes" | tr -d '\n' > "$TMP/$name"
     # shellcheck disable=SC2016 # $p and $v are jq variables
@@ -61,12 +96,16 @@ value() {
 # These two must never be replaced: data stored under them would be unreadable.
 keep() {
   local name=$1 path=$2 secret=$3 key=$4 bytes=$5
+  kubectl -n "$NS" get secret "$secret" --ignore-not-found -o "jsonpath={.data.$key}" > "$TMP/$name.b64" ||
+    die "the cluster could not be asked for ${path}; nothing was generated for it"
+  base64 -d < "$TMP/$name.b64" > "$TMP/$name.live"
   jq -r --argjson p "$path" '.ory | getpath($p) // empty' "$FILE" | tr -d '\n' > "$TMP/$name"
+  if [[ -s $TMP/$name && -s $TMP/$name.live ]] && ! cmp -s "$TMP/$name" "$TMP/$name.live"; then
+    die "${path} in $FILE differs from the cluster's value, which the stored data depends on. If the cluster is right, delete the entry from the file and run this again; it is then copied back"
+  fi
   if [[ ! -s $TMP/$name ]]; then
-    kubectl -n "$NS" get secret "$secret" --ignore-not-found -o "jsonpath={.data.$key}" > "$TMP/$name.b64" ||
-      die "${path} is not in $FILE and the cluster could not be asked for it; nothing was generated"
-    base64 -d < "$TMP/$name.b64" > "$TMP/$name"
-    if [[ -s $TMP/$name ]]; then
+    if [[ -s $TMP/$name.live ]]; then
+      cp "$TMP/$name.live" "$TMP/$name"
       # shellcheck disable=SC2016 # $p and $v are jq variables
       save --argjson p "$path" --rawfile v "$TMP/$name" '.ory |= ((. // {}) | setpath($p; $v))'
       echo "    copied ${path} from the cluster into the file"
@@ -80,6 +119,7 @@ keep() {
 ask() {
   local name=$1 path=$2 prompt=$3 silent=$4 answer
   jq -r --argjson p "$path" '.ory | getpath($p) // empty' "$FILE" | tr -d '\n' > "$TMP/$name"
+  [[ -s $TMP/$name ]] || recover "$name" "$path"
   if [[ ! -s $TMP/$name ]]; then
     [[ -t 0 ]] || die "$prompt is not in $FILE and there is no terminal to ask on"
     if [[ $silent == 1 ]]; then read -rsp "$prompt (input hidden): " answer; echo; else read -rp "$prompt: " answer; fi
@@ -108,6 +148,7 @@ value hydra-cookie   '["hydra","secrets","cookie"]'   32
 value ui-cookie      '["login_ui","cookie_secret"]'   32
 value ui-csrf        '["login_ui","csrf_secret"]'     32
 value hook-key       '["sso_ui","token_hook_key"]'   32
+value lookup-koshpal '["sso_ui","lookup_koshpal_key"]' 32
 [[ $(wc -c < "$TMP/kratos-cipher") -eq 32 ]] || die ".ory.kratos.secrets.cipher must be exactly 32 characters"
 
 ask github-id     '["github","client_id"]'     "GitHub OAuth App client ID" 0
@@ -137,7 +178,10 @@ apply kratos-secrets dsn="$TMP/dsn-kratos" secretsDefault="$TMP/kratos-default" 
   secretsCipher="$TMP/kratos-cipher" oidcProviders="$TMP/oidc-providers"
 apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secretsCookie="$TMP/hydra-cookie" tokenHookAuth="$TMP/hook-auth"
 apply login-ui-secrets cookieSecret="$TMP/ui-cookie" csrfSecret="$TMP/ui-csrf"
-apply sso-ui-secrets tokenHookKey="$TMP/hook-key"
+apply sso-ui-secrets tokenHookKey="$TMP/hook-key" lookupKoshpalKey="$TMP/lookup-koshpal"
+# koshpal's copy of its lookup key, in its own namespace because a pod cannot read another one's Secrets.
+kubectl create namespace koshpal --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+NS=koshpal apply sso-lookup key="$TMP/lookup-koshpal"
 
 # hydra-maester registers each client with exactly these credentials, and Envoy Gateway's oidc policy
 # reads the same Secret. The secret is hex on purpose: Envoy sends it in a Basic header without escaping.

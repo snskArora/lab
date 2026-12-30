@@ -59,13 +59,22 @@ spec:
           memory: 128Mi
         limits:
           memory: 512Mi
+      # Postgres can take minutes after a node restart; both services wait for it by themselves.
+      startupProbe:
+        initialDelaySeconds: 1
+        periodSeconds: 2
+        timeoutSeconds: 2
+        failureThreshold: 150
+        successThreshold: 1
       extraEnv:
+        - name: SQA_OPT_OUT
+          value: "true"
         - name: OAUTH2_TOKEN_HOOK_AUTH_CONFIG_VALUE
           valueFrom:
             secretKeyRef:
               name: hydra-secrets
               key: tokenHookAuth
-    # Hourly "hydra janitor": removes expired tokens and abandoned login and consent requests.
+    # Hourly "hydra janitor": removes expired tokens. Records of completed sign-ins stay.
     janitor:
       enabled: true
       cleanupGrants: true

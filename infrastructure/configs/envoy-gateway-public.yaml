@@ -1,4 +1,4 @@
-# Entry for everything that comes in through the Cloudflare tunnel. Its own Envoy pods, no LAN address:
+# Entry for the auth, metrics, logs, grafana and airflow names that come in through the Cloudflare tunnel. Its own Envoy pods, no LAN address:
 # only cloudflared may connect, so the visitor IP header set by Cloudflare can be trusted here.
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -14,7 +14,9 @@ spec:
         name: envoy-public
         type: ClusterIP
   # Envoy Gateway's default access log fields, except that the path is logged without its query
-  # string: on this proxy queries carry sign-in codes, recovery and sign-out tokens.
+  # string: on this proxy queries carry sign-in codes, recovery and sign-out tokens. The
+  # exception is response_code_details: it repeats the query of background requests refused for lack
+  # of a login, and of sign-in callbacks that carry an error or lack a code or state.
   telemetry:
     accessLog:
       settings:
@@ -23,7 +25,7 @@ spec:
             json:
               start_time: "%START_TIME%"
               method: "%REQ(:METHOD)%"
-              x-envoy-origin-path: "%PATH(NQ)%"
+              x-envoy-origin-path: "%PATH(NQ:PATH)%"
               protocol: "%PROTOCOL%"
               response_code: "%RESPONSE_CODE%"
               response_flags: "%RESPONSE_FLAGS%"
