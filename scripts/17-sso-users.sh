@@ -227,7 +227,7 @@ case $cmd in
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" | jq -r '"groups: \((.metadata_public.groups // []) | join(", "))"'
     echo "Metrics and logs follow within 5 minutes. Grafana locks out a person without any of its groups just as fast,"
     echo "but a changed role arrives at their next sign-in; to force that now: scripts/17-sso-users.sh signout $username"
-    echo "Airflow is not connected to the SSO yet."
+    echo "Airflow follows within 15 minutes, for roles too."
     ;;
 
   password-link)
@@ -260,11 +260,11 @@ case $cmd in
       failed=0
       for ID in $(jq -r '.[].id' "$TMP/all.json"); do revoke_everything || failed=1; done
       [[ $failed == 0 ]] || die "$NOT_REVOKED"
-      echo "Everyone is signed out: sessions ended and tokens revoked. Gateway-protected apps follow within 5 minutes."
+      echo "Everyone is signed out: sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes, Airflow within 15."
     else
       id_of "$1"
       revoke_everything || die "$NOT_REVOKED"
-      echo "$1 is signed out everywhere: sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes."
+      echo "$1 is signed out everywhere: sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes, Airflow within 15."
     fi
     ;;
 
@@ -274,8 +274,8 @@ case $cmd in
     echo '[{ "op": "replace", "path": "/state", "value": "inactive" }]' > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" >/dev/null
     revoke_everything || die "$1 is inactive, but $NOT_REVOKED"
-    echo "$1 is inactive; sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes."
-    echo "A local account in Grafana or Airflow is not affected (Airflow is not connected to the SSO yet)."
+    echo "$1 is inactive; sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes, Airflow within 15."
+    echo "A local account in Grafana or Airflow is not affected."
     ;;
 
   enable)

@@ -111,6 +111,10 @@ flux reconcile helmrelease <name> -n ory --force
 
 Cloudflare sends every `http://` address of the public names to `https://` and tells browsers to remember that for 6 months (HSTS), per name and not for all subdomains. Set in `infrastructure/iac/cloudflare` (`hstsMaxAge`). To undo it, set `hstsMaxAge: 0` and run `scripts/14-cloudflare.sh up`: a browser forgets it at its next visit. Removing the setting from the file changes nothing.
 
+## Log lines that look like errors but are not
+
+Hydra logs `An error occurred` / `the OAuth 2.0 Authorization request must be aborted` at level `error` each time it sends a browser to the sign-in page. It only means "stop here, the redirect is the answer"; the next line for the same request is `completed handling request` with status 302.
+
 ## Housekeeping of the databases
 
 Two hourly jobs in namespace `ory` remove what has expired: `kratos-cleanup` (login, settings and recovery flows, and sessions, 6 hours after they expire) and `hydra-janitor` (expired access and refresh tokens). Did they run:

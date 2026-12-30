@@ -1,4 +1,4 @@
-# Our consent, sign-out and token-hook service (tools repo, folder sso-ui). The image line is
+# Our sign-in pages, consent, sign-out and token-hook service (tools repo, folder sso-ui). The image line is
 # rewritten by Flux image automation (automation.yaml). Secret sso-ui-secrets comes from
 # scripts/16-ory-secrets.sh.
 apiVersion: apps/v1
@@ -49,9 +49,9 @@ spec:
             - name: LOOKUP_KEY_FILE
               value: /secrets/lookupKoshpalKey
             - name: SSO_LINKS
-              value: Home=https://sanskararora.in,Notes=https://notes.sanskararora.in,Grafana=https://grafana.sanskararora.in
+              value: Home=https://sanskararora.in,Notes=https://notes.sanskararora.in,Grafana=https://grafana.sanskararora.in,Airflow=https://airflow.sanskararora.in
             - name: SSO_APP_ORIGINS
-              value: https://*.sanskararora.in
+              value: https://*.sanskararora.in https://github.com
           volumeMounts:
             - name: secrets
               mountPath: /secrets

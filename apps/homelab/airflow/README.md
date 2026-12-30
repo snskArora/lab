@@ -4,7 +4,7 @@ Apache Airflow 3.2.2 (official chart 1.22.0) in namespace `airflow`, deployed by
 
 | Piece | Setup |
 |---|---|
-| UI | https://airflow.lab.sanskararora.in on the LAN, https://airflow.sanskararora.in from anywhere (Cloudflare tunnel -> public Envoy Gateway -> `airflow-api-server`). User `admin`, password in `passwords.json` under `airflow` |
+| UI | https://airflow.sanskararora.in from anywhere, with the SSO: group `admins` -> Admin, `airflow` -> User (see and trigger DAGs, no connections or variables). https://airflow.lab.sanskararora.in on the LAN, for when the internet or the SSO is down: user `admin`, password in `passwords.json` under `airflow` |
 | Executor | LocalExecutor: tasks run inside the scheduler pod. Pods: api-server, scheduler, dag-processor, statsd, all on msi |
 | Database | CNPG cluster `pg`, database `airflow`, role `airflow`; tables live in schema `airflow` (the role's default search path), over TLS |
 | DAGs | git-sync pulls https://github.com/snskArora/airflow_homeserver_dags (branch `main`, folder `dags/`) every 60 s |
@@ -26,15 +26,27 @@ kubernetes.namespace_name:airflow level:in(warning,error,critical)
 
 `kubectl logs` shows the raw JSON lines.
 
+## Sign-in
+
+`apiServer.apiServerConfig` in [helmrelease.yaml](helmrelease.yaml) is Airflow's `webserver_config.py`. It replaces three things: the login page, the sign-out and how an SSO person becomes an Airflow account.
+
+- **Public name:** the login page goes straight to the SSO, also when a session is still open. Session and UI token last 15 minutes, then the browser passes through the SSO again without a question, as long as the SSO session lives. A removed person or a changed group therefore takes effect within 15 minutes. The page may reload at that moment and lose a half-filled form.
+- **LAN name:** the password form, for local accounts only. It has the same 15 minute token, renewed by itself.
+- **Accounts** are keyed on the SSO id, which is what Airflow shows as the username; the first name holds the readable one. An existing account with the same email blocks the sign-in ("Sign-in failed") until it is renamed or deleted.
+- **Sign-out** on the public name signs out of the whole SSO.
+- The Gateway refuses everything on the public name that takes a password or hands out further tokens ([httproute.yaml](httproute.yaml)). API tokens can be made on the LAN name only, with a local account.
+
+After an Airflow upgrade: sign in on both names, sign out on the public one, and check that a person without the groups is refused.
+
 ## Secrets
 
-[scripts/12-airflow-secrets.sh](../../../scripts/12-airflow-secrets.sh) creates the Secrets the chart reads: the database connection (from the `airflow` Postgres password), the fernet key that encrypts connections and variables in the database, the session and token signing keys, and the admin password. Values are generated once into `passwords.json` and reused on every run. Run it before the first deploy and again after a password change.
+[scripts/12-airflow-secrets.sh](../../../scripts/12-airflow-secrets.sh) creates the Secrets the chart reads: the database connection (from the `airflow` Postgres password), the fernet key that encrypts connections and variables in the database, the session and token signing keys, and the admin password. Values are generated once into `passwords.json` and reused on every run. Run it before the first deploy and again after a password change. The SSO client secret, `airflow-oidc`, comes from [scripts/16-ory-secrets.sh](../../../scripts/16-ory-secrets.sh).
 
 - Never change `fernet_key` casually: connections and variables already stored would become unreadable.
 - Airflow creates the admin user only once. To change the password, change it in the UI (Your Profile), put the new value in `passwords.json`, re-run the script.
 
 ## Known gaps
 
-- Public through the tunnel with only Airflow's own login (no Cloudflare Access).
+- The sign-in code depends on the FAB provider's internals: test it after every Airflow upgrade (see Sign-in).
 - No triggerer, so deferrable operators and sensors will not run until it is enabled.
 - Stock image only (no extra Python packages).

@@ -30,6 +30,28 @@ spec:
   hostnames:
     - airflow.sanskararora.in
   rules:
+    # Local passwords are refused here: the token endpoints, the old security API and the login form.
+    # /ui/auth/token gives a signed-in person new tokens without asking the SSO, for ever.
+    - matches:
+        - path: { type: PathPrefix, value: /auth/token }
+        - path: { type: PathPrefix, value: /ui/auth/token }
+        - path: { type: PathPrefix, value: /auth/api/v1/security }
+        - path: { type: PathPrefix, value: /auth/login }
+          method: POST
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: not-found
+    # With the slash it is our own sign-out, which also signs out of the SSO.
+    - matches:
+        - path: { type: Exact, value: /auth/logout }
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            path: { type: ReplaceFullPath, replaceFullPath: /auth/logout/ }
+            statusCode: 302
     - matches:
         - path:
             type: PathPrefix
@@ -37,3 +59,16 @@ spec:
       backendRefs:
         - name: airflow-api-server
           port: 8080
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: not-found
+  namespace: airflow
+spec:
+  directResponse:
+    statusCode: 404
+    contentType: text/plain
+    body:
+      type: Inline
+      inline: "Not found\n"

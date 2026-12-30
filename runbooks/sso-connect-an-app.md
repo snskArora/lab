@@ -1,6 +1,6 @@
 # Connecting an app or tool to the SSO
 
-Status on 2026-12-30: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B: Grafana is written, Airflow is next. Pattern C is a draft until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
+Status on 2026-12-30: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B: live for Grafana, written for Airflow. Pattern C is a draft until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 ## 1. Pick the pattern
 
@@ -187,13 +187,13 @@ Then:
 
 Specifics:
 
-- **Grafana** (written 2026-12-30, `apps/homelab/monitoring/grafana/grafana.yaml`): `[auth.generic_oauth]`, and the rules on its public route.
+- **Grafana** (live since 2026-12-30, `apps/homelab/monitoring/grafana/grafana.yaml`): `[auth.generic_oauth]`, and the rules on its public route.
   - The redirect address is derived from `root_url` only, so SSO works on exactly one hostname, `grafana.sanskararora.in`. The LAN name sends its SSO button there and keeps the local login form.
   - Signature check: `validate_id_token` with `jwk_set_url`; off by default. `role_attribute_strict: true` turns "no matching group" into "no access".
   - `use_refresh_token: true` makes Grafana refresh every 5 minutes and end the session when that is refused. It does not read the role again at a refresh.
   - The Gateway refuses `POST /login` and `Authorization: Basic` on the public name (Grafana takes a password in both), and sends `GET /login` to the SSO, except when the `login_error` cookie says there is an error to show; without that exception a refused person would go round in a loop.
   - One org for everybody (decided 2026-12-28): in the open-source build everyone in an org can query all its data sources, so letting someone into Grafana means letting them read all metrics and logs. One org per audience (`org_mapping`) is the way to real separation.
-- **Airflow**: FAB auth manager, `webserver_config.py` through `apiServer.apiServerConfig`, `AUTH_ROLES_MAPPING`. Keep `[api] base_url` unset. `POST /auth/token` accepts local passwords, so it has to be refused on the public name together with the login form.
+- **Airflow** (written 2026-12-30): FAB auth manager, `webserver_config.py` through `apiServer.apiServerConfig`. One server has one login type, so the password form on the LAN name, the 15 minute re-check and the SSO sign-out are our own small classes in that file; `apps/homelab/airflow/README.md` explains them. Out of the box a session lives 30 days without asking the SSO, `/ui/auth/token` renews a token for ever, and `/auth/token` and `/auth/api/v1/security/login` take passwords: all four are closed on the public name. Keep `[api] base_url` unset.
 
 ## 5. Pattern C: machine client
 

@@ -61,6 +61,46 @@ spec:
   metadata:
     allowed_groups: [grafana, admins]
 ---
+# Like Grafana, but without refresh tokens: Airflow sends the browser here again every 15 minutes.
+apiVersion: hydra.ory.sh/v1alpha1
+kind: OAuth2Client
+metadata:
+  name: airflow
+  namespace: ory
+spec:
+  clientName: Airflow
+  secretName: oidc-airflow
+  grantTypes: [authorization_code]
+  responseTypes: [code]
+  scopeArray: [openid, email, profile]
+  tokenEndpointAuthMethod: client_secret_basic
+  redirectUris:
+    - https://airflow.sanskararora.in/auth/oauth-authorized/sso
+  postLogoutRedirectUris:
+    - https://airflow.sanskararora.in/
+  metadata:
+    allowed_groups: [airflow, admins]
+---
+# koshpal checks groups again itself and refreshes every session at least every 5 minutes.
+apiVersion: hydra.ory.sh/v1alpha1
+kind: OAuth2Client
+metadata:
+  name: koshpal
+  namespace: ory
+spec:
+  clientName: koshpal
+  secretName: oidc-koshpal
+  grantTypes: [authorization_code, refresh_token]
+  responseTypes: [code]
+  scopeArray: [openid, offline_access, profile]
+  tokenEndpointAuthMethod: client_secret_basic
+  redirectUris:
+    - https://koshpal.sanskararora.in/oauth2/callback
+  postLogoutRedirectUris:
+    - https://koshpal.sanskararora.in/
+  metadata:
+    allowed_groups: [koshpal, admins]
+---
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
 metadata:

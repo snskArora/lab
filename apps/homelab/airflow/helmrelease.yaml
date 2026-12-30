@@ -85,6 +85,13 @@ spec:
         json_logs: "True"
       api:
         expose_config: 'True'
+      # The UI's own token. When it runs out the browser goes back through /auth/login, silently.
+      api_auth:
+        jwt_expiration_time: 900
+      fab:
+        cookie_secure: "True"
+        # The login page trusts the host name to tell the LAN from the internet; Envoy passes the real one.
+        proxy_fix_x_host: 0
 
 
     # The Airflow UI keeps task logs for 2 hours on the pod's own disk (lost earlier if the pod restarts);
@@ -115,6 +122,183 @@ spec:
           limits: { memory: 64Mi }
 
     apiServer:
+      env:
+        - name: SSO_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: airflow-oidc
+              key: client-secret
+      # SSO on the public name, password form for local accounts on the LAN name. Accounts are keyed on the
+      # SSO id, roles come from the groups at each sign-in, and the SSO is asked again every 15 minutes.
+      # Written against apache-airflow-providers-fab 3.6.4: test the sign-in after every Airflow upgrade.
+      apiServerConfig: |
+        import os
+        import time
+        import uuid
+        from urllib.parse import urlencode
+
+        from flask import flash, request, session
+        from flask import redirect as plain_redirect
+        from flask_appbuilder import expose
+        from flask_appbuilder.const import AUTH_OAUTH
+        from flask_appbuilder.security.forms import LoginForm_db
+        from flask_appbuilder.utils.base import get_safe_redirect
+        from flask_appbuilder.security.decorators import no_cache
+        from flask_login import login_user, logout_user
+
+        from airflow.api_fastapi.auth.managers.base_auth_manager import COOKIE_NAME_JWT_TOKEN
+        from airflow.providers.fab.auth_manager.security_manager.override import FabAirflowSecurityManagerOverride
+        from airflow.providers.fab.auth_manager.views.auth_oauth import CustomAuthOAuthView
+        from airflow.providers.fab.www.views import redirect as redirect_with_token
+
+        LAN_HOST = "airflow.lab.sanskararora.in"
+        PUBLIC_URL = "https://airflow.sanskararora.in/"
+        ISSUER = "https://auth.sanskararora.in"
+        HYDRA = "http://hydra-public.ory.svc.cluster.local:4444"
+        SSO_SECONDS = 900
+
+
+        def is_sso_name(username):
+            try:
+                uuid.UUID(username)
+            except ValueError:
+                return False
+            return True
+
+
+        class LoginView(CustomAuthOAuthView):
+            @expose("/login/", methods=["GET", "POST"])
+            @expose("/login/<provider>", methods=["GET"])
+            @no_cache
+            def login(self, provider=None):
+                if request.host == LAN_HOST:
+                    return self.password_login()
+                # Always through the SSO, also when a session is still open: that is the 15 minute check.
+                logout_user()
+                return super().login("sso")
+
+            def password_login(self):
+                form = LoginForm_db()
+                if form.validate_on_submit():
+                    user = self.appbuilder.sm.auth_user_db(form.username.data, form.password.data)
+                    if user:
+                        session["local"] = True
+                        login_user(user, remember=False)
+                        return redirect_with_token(get_safe_redirect(request.args.get("next", "")))
+                    flash("Invalid login. Please try again.", "warning")
+                return self.render_template(
+                    "appbuilder/general/security/login_db.html", title=self.title, form=form, appbuilder=self.appbuilder
+                )
+
+            @expose("/oauth-authorized/<provider>")
+            def oauth_authorized(self, provider):
+                response = super().oauth_authorized(provider)
+                if session.get("_user_id"):
+                    return response
+                # A page, not the usual redirect to /login/, which would go round in a loop.
+                page = self.render_template(
+                    self.login_template, title="Sign-in failed", providers=self.appbuilder.sm.oauth_providers, appbuilder=self.appbuilder
+                )
+                return page, 403
+
+            @expose("/logout/")
+            def logout(self):
+                id_token = session.get("sso_id_token")
+                logout_user()
+                session.clear()
+                if request.host == LAN_HOST:
+                    target = self.appbuilder.get_url_for_login
+                elif id_token:
+                    target = f"{ISSUER}/oauth2/sessions/logout?" + urlencode(
+                        {"id_token_hint": id_token, "post_logout_redirect_uri": PUBLIC_URL}
+                    )
+                else:
+                    target = f"{ISSUER}/logout"
+                response = plain_redirect(target)
+                response.delete_cookie(COOKIE_NAME_JWT_TOKEN, path="/", secure=True, httponly=True)
+                return response
+
+
+        class SecurityManager(FabAirflowSecurityManagerOverride):
+            authoauthview = LoginView
+
+            def load_user(self, pk):
+                if not session.get("local"):
+                    if time.time() > session.get("sso_until", 0):
+                        return None
+                    # The start page would hand out a new 15 minute token without asking the SSO.
+                    if request.path == "/":
+                        return None
+                return super().load_user(pk)
+
+            def get_oauth_user_info(self, provider, resp):
+                claims = resp["userinfo"]
+                session.pop("local", None)
+                session["sso_until"] = int(time.time()) + SSO_SECONDS
+                session["sso_id_token"] = resp["id_token"]
+                return {
+                    "username": claims["sub"],
+                    "first_name": (claims.get("name") or claims.get("preferred_username") or "")[:256],
+                    "email": claims.get("email") or f"{claims['sub']}@email.notfound",
+                    "role_keys": claims.get("groups") or [],
+                }
+
+            def auth_user_oauth(self, userinfo, rotate_session_id=True):
+                roles = list(self.get_roles_from_keys(userinfo["role_keys"]))
+                if not roles or not is_sso_name(userinfo["username"]):
+                    return None
+                user = self.find_user(username=userinfo["username"])
+                if user is None:
+                    try:
+                        user = self.add_user(
+                            username=userinfo["username"],
+                            first_name=userinfo["first_name"],
+                            last_name="",
+                            email=userinfo["email"],
+                            role=roles,
+                            password=os.urandom(32).hex(),
+                        )
+                    except Exception:
+                        return None
+                elif not user.is_active:
+                    return None
+                else:
+                    user.roles = roles
+                    user.first_name = userinfo["first_name"]
+                    user.email = userinfo["email"]
+                    if not self.update_user(user):
+                        return None
+                if rotate_session_id:
+                    self._rotate_session_id()
+                self.update_user_auth_stat(user)
+                return user
+
+            # Passwords are for local accounts only: one set by an SSO person would outlive their SSO account.
+            def auth_user_db(self, username, password, rotate_session_id=True):
+                user = super().auth_user_db(username, password, rotate_session_id)
+                return None if user is None or is_sso_name(user.username) else user
+
+
+        SECURITY_MANAGER_CLASS = SecurityManager
+        AUTH_TYPE = AUTH_OAUTH
+        AUTH_USER_REGISTRATION = False
+        AUTH_ROLES_MAPPING = {"admins": ["Admin"], "airflow": ["User"]}
+        OAUTH_PROVIDERS = [
+            {
+                "name": "sso",
+                "icon": "fa-key",
+                "token_key": "access_token",
+                "remote_app": {
+                    "client_id": "airflow",
+                    "client_secret": os.environ["SSO_CLIENT_SECRET"],
+                    "authorize_url": f"{ISSUER}/oauth2/auth",
+                    "access_token_url": f"{HYDRA}/oauth2/token",
+                    "jwks_uri": f"{HYDRA}/.well-known/jwks.json",
+                    "issuer": ISSUER,
+                    "client_kwargs": {"scope": "openid email profile", "code_challenge_method": "S256"},
+                },
+            }
+        ]
       resources:
         requests: { cpu: 100m, memory: 384Mi }
         limits: { memory: 1Gi }
