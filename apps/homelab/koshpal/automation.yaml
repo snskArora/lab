@@ -1,0 +1,50 @@
+# Automatic deploys, same pattern as ory/automation.yaml. CI in the koshpal repo pushes
+# ghcr.io/snskarora/koshpal:<UTC yyyymmddHHMMSS>-<short sha>; the newest timestamp wins.
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: koshpal
+  namespace: flux-system
+spec:
+  image: ghcr.io/snskarora/koshpal
+  interval: 5m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: koshpal
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: koshpal
+  filterTags:
+    pattern: '^(?P<ts>[0-9]{14})-[a-f0-9]{7}$'
+    extract: '$ts'
+  policy:
+    numerical:
+      order: asc
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageUpdateAutomation
+metadata:
+  name: koshpal
+  namespace: flux-system
+spec:
+  interval: 5m
+  sourceRef:
+    kind: GitRepository
+    name: lab-image-updates
+  git:
+    checkout:
+      ref:
+        branch: main
+    commit:
+      author:
+        name: fluxcdbot
+        email: fluxcdbot@users.noreply.github.com
+      messageTemplate: 'koshpal: deploy {{range .Changed.Changes}}{{.NewValue}} {{end}}'
+    push:
+      branch: main
+  update:
+    path: ./apps/homelab/koshpal
+    strategy: Setters

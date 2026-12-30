@@ -1,4 +1,4 @@
-# Entry for the auth, metrics, logs, grafana and airflow names that come in through the Cloudflare tunnel. Its own Envoy pods, no LAN address:
+# Entry for the auth, metrics, logs, grafana, airflow and koshpal names that come in through the Cloudflare tunnel. Its own Envoy pods, no LAN address:
 # only cloudflared may connect, so the visitor IP header set by Cloudflare can be trusted here.
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -97,7 +97,7 @@ spec:
             matchExpressions:
               - key: kubernetes.io/metadata.name
                 operator: In
-                values: [ory, monitoring, airflow]
+                values: [ory, monitoring, airflow, koshpal]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: ClientTrafficPolicy

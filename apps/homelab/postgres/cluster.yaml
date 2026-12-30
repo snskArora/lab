@@ -79,6 +79,11 @@ spec:
         login: true
         passwordSecret:
           name: pg-hydra
+      - name: koshpal
+        ensure: present
+        login: true
+        passwordSecret:
+          name: pg-koshpal
     services:
       additional:
         - selectorType: rw
@@ -115,6 +120,20 @@ spec:
   schemas:
     - name: airflow
       owner: airflow
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: pg-koshpal
+  namespace: databases
+spec:
+  cluster:
+    name: pg
+  name: koshpal
+  owner: koshpal
+  schemas:
+    - name: koshpal
+      owner: koshpal
 ---
 # Ory Kratos (identities) and Hydra (OAuth2): one database each, owned by its own role.
 apiVersion: postgresql.cnpg.io/v1

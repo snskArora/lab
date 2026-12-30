@@ -1,0 +1,20 @@
+# Only the public Envoy pods reach koshpal.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: koshpal
+  namespace: koshpal
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              gateway.envoyproxy.io/owning-gateway-name: envoy-public-gateway
+      ports:
+        - port: 8080
+          protocol: TCP

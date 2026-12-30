@@ -1,0 +1,14 @@
+# The chart lives in koshpal's own repo; only that folder is fetched.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: koshpal
+  namespace: flux-system
+spec:
+  interval: 10m
+  url: https://github.com/snskArora/koshpal
+  ref:
+    branch: main
+  ignore: |
+    /*
+    !/deploy/

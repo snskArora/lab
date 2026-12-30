@@ -37,7 +37,7 @@ save() {
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # user -> Kubernetes secret name (pg-superuser is CNPG's superuserSecret)
-for pair in postgres:pg-superuser grafana:pg-grafana airflow:pg-airflow kratos:pg-kratos hydra:pg-hydra; do
+for pair in postgres:pg-superuser grafana:pg-grafana airflow:pg-airflow kratos:pg-kratos hydra:pg-hydra koshpal:pg-koshpal; do
   user=${pair%%:*}
   secret=${pair#*:}
 

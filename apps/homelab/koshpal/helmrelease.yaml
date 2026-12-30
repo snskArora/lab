@@ -1,0 +1,44 @@
+# Secrets come from scripts/20-koshpal-secrets.sh (koshpal-db, koshpal-key) and
+# scripts/16-ory-secrets.sh (koshpal-oidc, sso-lookup). The image tag is rewritten by automation.yaml.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: koshpal
+  namespace: koshpal
+spec:
+  interval: 30m
+  timeout: 5m
+  chart:
+    spec:
+      chart: ./deploy/chart
+      # A changed chart is deployed even if its version number stayed the same.
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: koshpal
+        namespace: flux-system
+  # No rollback: koshpal migrates its database at start, and an old version must not run on a newer one.
+  install:
+    strategy: { name: RetryOnFailure, retryInterval: 2m }
+  upgrade:
+    strategy: { name: RetryOnFailure, retryInterval: 2m }
+  values:
+    image:
+      repository: ghcr.io/snskarora/koshpal
+      tag: 20261230153656-338753f # {"$imagepolicy": "flux-system:koshpal:tag"}
+    publicURL: https://koshpal.sanskararora.in
+    database:
+      existingSecret: koshpal-db
+    secretKey:
+      existingSecret: koshpal-key
+    oidc:
+      issuer: https://auth.sanskararora.in
+      existingSecret: koshpal-oidc
+      loginGroups: [koshpal, admins]
+      adminGroups: [admins]
+    lookup:
+      url: http://sso-ui.ory.svc.cluster.local:3002/lookup
+      existingSecret: sso-lookup
+    # The volume is on this node's disk.
+    nodeSelector:
+      kubernetes.io/hostname: msi

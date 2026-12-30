@@ -7,4 +7,5 @@ resources:
   - monitoring
   - airflow
   - exposed_sites
+  - koshpal
   - media
