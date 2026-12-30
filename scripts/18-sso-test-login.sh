@@ -38,8 +38,10 @@ PF_PID=""
 HYDRA=""
 CLIENT_ID=""
 cleanup() {
+  trap '' INT TERM HUP # a second Ctrl-C must not cut the clean-up short
+  set +e # the terminal may be gone, and a failing echo must not skip the rest
   if [[ -n $CLIENT_ID && -n $HYDRA ]]; then
-    curl -fsS -o /dev/null -X DELETE "$HYDRA/admin/clients/$CLIENT_ID" && echo "Temporary app $CLIENT_ID deleted." || echo "WARNING: could not delete the temporary app $CLIENT_ID; the next run of this script removes it." >&2
+    curl -fsS --max-time 10 -o /dev/null -X DELETE "$HYDRA/admin/clients/$CLIENT_ID" && echo "Temporary app $CLIENT_ID deleted." || echo "WARNING: could not delete the temporary app $CLIENT_ID; the next run of this script removes it." >&2
   fi
   [[ -n $PF_PID ]] && kill "$PF_PID" 2>/dev/null || true
   rm -rf "$TMP"
@@ -64,7 +66,7 @@ HYDRA="http://$ADDR:$port"
 
 # Apps left behind by a run that could not clean up.
 curl -fsS "$HYDRA/admin/clients?client_name=sso-test%20%28temporary%29&page_size=100" | jq -r '.[] | select(.client_name == "sso-test (temporary)") | .client_id' | while read -r old; do
-  curl -fsS -o /dev/null -X DELETE "$HYDRA/admin/clients/$old" && echo "Removed leftover temporary app $old."
+  curl -fsS --max-time 10 -o /dev/null -X DELETE "$HYDRA/admin/clients/$old" && echo "Removed leftover temporary app $old."
 done
 
 CB_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
@@ -152,23 +154,48 @@ token() { # token <output file> <curl form args...>
 claims() { jq -r '.id_token | split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson' "$1"; }
 show() { jq '{sub, preferred_username, name, email, groups, amr, acr, aud, iss, lifetime_seconds: (.exp - .iat)}'; }
 
+check() { # check <file>: the ID token is for this app, from this issuer, short-lived and carries groups
+  claims "$1" | jq -e --arg iss "$ISSUER" --arg aud "$CLIENT_ID" \
+    '.iss == $iss and .aud == [$aud] and (.exp - .iat) <= 300 and (.groups | length) > 0' >/dev/null ||
+    die "unexpected ID token (issuer, audience, lifetime over 300 s, or no groups): see the claims above"
+}
+
 token "$TMP/tokens.json" --data-urlencode grant_type=authorization_code --data-urlencode "code@$TMP/code" --data-urlencode "redirect_uri=$REDIRECT" --data-urlencode "code_verifier@$TMP/verifier"
 [[ $(claims "$TMP/tokens.json" | jq -r .nonce) == "$nonce" ]] || die "nonce mismatch in the ID token"
 
 echo
 echo "== ID token claims after sign-in"
 claims "$TMP/tokens.json" | show
+check "$TMP/tokens.json"
 
 { printf 'Authorization: Bearer '; jq -j .access_token "$TMP/tokens.json"; } > "$TMP/auth-header"
 echo "== /userinfo with the access token"
-curl -sS -H "@$TMP/auth-header" "$ISSUER/userinfo" | jq '{sub, preferred_username, name, email, groups}'
-echo "== access token lifetime: $(jq -r .expires_in "$TMP/tokens.json") seconds"
+code=$(curl -sS -o "$TMP/userinfo.json" -w '%{http_code}' -H "@$TMP/auth-header" "$ISSUER/userinfo")
+[[ $code == 200 ]] || die "/userinfo answered HTTP $code"
+jq '{sub, preferred_username, name, email, groups}' "$TMP/userinfo.json"
+[[ $(jq -r .sub "$TMP/userinfo.json") == "$(claims "$TMP/tokens.json" | jq -r .sub)" ]] || die "/userinfo names another account than the ID token"
+life=$(jq -r .expires_in "$TMP/tokens.json")
+echo "== access token lifetime: $life seconds"
+[[ $life -le 300 ]] || die "the access token lives longer than 300 seconds"
 
 if [[ $(jq -r '.refresh_token // empty | length' "$TMP/tokens.json") -gt 0 ]]; then
   jq -j .refresh_token "$TMP/tokens.json" > "$TMP/refresh"
   token "$TMP/refreshed.json" --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token@$TMP/refresh"
-  echo "== ID token claims after a refresh (rebuilt by the token hook)"
+  echo "== ID token claims after a refresh"
   claims "$TMP/refreshed.json" | show
+  check "$TMP/refreshed.json"
+  sid=$(claims "$TMP/refreshed.json" | jq -r '.sid // empty')
+  [[ -n $sid && $sid == "$(claims "$TMP/tokens.json" | jq -r .sid)" ]] || die "the refreshed ID token lost its sid: signing out from an app would fail"
+
+  # The token hook must refuse a refresh once the app no longer allows any of the person's groups.
+  echo '[{"op": "replace", "path": "/metadata/allowed_groups", "value": ["sso-test-nobody"]}]' > "$TMP/patch.json"
+  code=$(curl -sS -o /dev/null -w '%{http_code}' -X PATCH -H 'Content-Type: application/json' --data-binary "@$TMP/patch.json" "$HYDRA/admin/clients/$CLIENT_ID")
+  [[ $code == 200 ]] || die "changing the temporary app's groups failed (HTTP $code)"
+  jq -j .refresh_token "$TMP/refreshed.json" > "$TMP/refresh"
+  code=$(curl -sS -o "$TMP/refused.json" -w '%{http_code}' -X POST "$ISSUER/oauth2/token" --data-urlencode "client_id=$CLIENT_ID" --data-urlencode "client_secret@$TMP/secret" \
+    --data-urlencode grant_type=refresh_token --data-urlencode "refresh_token@$TMP/refresh")
+  [[ $code == 403 ]] || die "the token hook did not stop a refresh for a removed group (HTTP $code, expected 403)"
+  echo "== refresh after the group was taken away: refused, as it must be"
 else
   echo "== no refresh token issued (scope offline_access not requested or not granted)"
 fi

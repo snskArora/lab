@@ -117,7 +117,7 @@ describe() { # one identity JSON on stdin
          "state:    \(.state)",
          "groups:   \((.metadata_public.groups // []) | join(", "))",
          "totp:     \(if (.credentials // {}) | has("totp") then "enrolled" else "NOT enrolled" end)",
-         "github:   \(if (.credentials // {}) | has("oidc") then "linked" else "not linked" end)",
+         "github:   \(if (.credentials.oidc.identifiers // []) | length > 0 then "linked (\(.credentials.oidc.identifiers | join(", ")))" else "not linked" end)",
          "created:  \(.created_at)"'
 }
 
@@ -142,7 +142,7 @@ case $cmd in
       call GET "$KRATOS/admin/identities/$id" |
         jq -r '[.traits.username, .state,
                 (if (.credentials // {}) | has("totp") then "enrolled" else "NOT enrolled" end),
-                (if (.credentials // {}) | has("oidc") then "linked" else "-" end),
+                (if (.credentials.oidc.identifiers // []) | length > 0 then "linked" else "-" end),
                 ((.metadata_public.groups // []) | join(","))] | @tsv' |
         awk -F'\t' '{ printf "%-20s %-9s %-13s %-11s %s\n", $1, $2, $3, $4, $5 }'
     done
@@ -212,12 +212,15 @@ case $cmd in
       esac
     done
     check_groups "$add"
+    check_groups "$remove"
     id_of "$username"
     if [[ -z $add && -z $remove ]]; then
       call GET "$KRATOS/admin/identities/$ID" | jq -r '(.metadata_public.groups // []) | join(", ")'
       exit 0
     fi
     call GET "$KRATOS/admin/identities/$ID" > "$TMP/one.json"
+    missing=$(jq -r --arg r "$remove" '($r | split(",") | map(select(. != ""))) - (.metadata_public.groups // []) | join(", ")' "$TMP/one.json")
+    [[ -z $missing ]] || die "$username is not in: $missing. Nothing was changed"
     jq --arg a "$add" --arg r "$remove" '
       ((.metadata_public.groups // []) + ($a | split(",")) - ($r | split(",")) | map(select(. != "")) | unique) as $g
       | [{ op: "add", path: "/metadata_public", value: ((.metadata_public // {}) + { groups: $g }) }]' "$TMP/one.json" > "$TMP/patch.json"
