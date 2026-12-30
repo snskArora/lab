@@ -13,7 +13,7 @@ Metrics, logs and dashboards for the lab, all in namespace `monitoring` and depl
 
 ## URLs
 
-- Grafana: https://grafana.lab.sanskararora.in (user `admin`, password in `passwords.json` under `grafana`). Public: https://grafana.sanskararora.in, with the same local login and no SSO until build step 5, so that password has to be strong.
+- Grafana: https://grafana.sanskararora.in, with the SSO (group `admins` -> Admin, `grafana` -> Viewer). On the LAN, for when the internet or the SSO is down: https://grafana.lab.sanskararora.in (user `admin`, password in `passwords.json` under `grafana`). Local passwords do not work on the public name.
 - vmui: https://metrics.sanskararora.in, behind the SSO and vmauth (groups `metrics`, `admins`), read paths only. On the LAN, https://metrics.lab.sanskararora.in still opens vmui and the whole API with no login: that is the way in when the internet or the SSO is down.
 - VictoriaLogs UI: https://logs.lab.sanskararora.in (opens the log explorer at `/select/vmui/`), LAN only, no login, for when the internet or the SSO is down. Public: https://logs.sanskararora.in, behind the SSO (groups `logs`, `admins`). Only the UI and the query API (`/select/...`) are routed, so nothing can be written or deleted through it.
 
@@ -89,12 +89,12 @@ Datasources: `${datasource}` or the uid `victoriametrics` for metrics, the uid `
 
 ## Credentials
 
-[scripts/09-grafana-secrets.sh](../../../scripts/09-grafana-secrets.sh) creates `grafana-admin` and `grafana-db` from `passwords.json`. Run it before the first deploy and after a password change. Grafana only reads the admin password when it first creates its database; to rotate it later, change it in Grafana first, then update `passwords.json` and re-run the script.
+[scripts/09-grafana-secrets.sh](../../../scripts/09-grafana-secrets.sh) creates `grafana-admin` and `grafana-db` from `passwords.json`. Run it before the first deploy and after a password change. The SSO client secret, `grafana-oidc`, comes from [scripts/16-ory-secrets.sh](../../../scripts/16-ory-secrets.sh). Grafana only reads the admin password when it first creates its database; to rotate it later, change it in Grafana first, then update `passwords.json` and re-run the script.
 
 ## Known gaps
 
 - Persistent volume usage panels stay empty: local-path volumes are host directories, which kubelet does not report. Use the `/var/lib/local-path` filesystem panels instead.
-- The public names `metrics.` and `logs.` need an SSO login ([public-sso.yaml](public-sso.yaml)), `grafana.` does not yet; the `.lab` names do not, so anyone on the LAN can read metrics and logs, and reach the full VictoriaMetrics API.
+- The public names need an SSO login; `metrics.lab` and `logs.lab` have no login at all, so anyone on the LAN can read metrics and logs, and reach the full VictoriaMetrics API.
 - Inside the cluster only the LAN Gateway, vmauth, Grafana, Fluent Bit and VictoriaMetrics' own scraper reach the two stores; the public Gateway reaches only vmauth ([networkpolicy.yaml](networkpolicy.yaml)). A new in-cluster reader or writer must be added there. A pod can still go around this through the LAN Gateway, whose `.lab` names have no login.
 - No alerting yet, and no log backups (VictoriaLogs keeps 14 days).
 - The Logs board's "error-looking lines" are a heuristic (level field, klog `E` lines, the words error/fatal/panic).

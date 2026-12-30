@@ -225,7 +225,9 @@ case $cmd in
       ((.metadata_public.groups // []) + ($a | split(",")) - ($r | split(",")) | map(select(. != "")) | unique) as $g
       | [{ op: "add", path: "/metadata_public", value: ((.metadata_public // {}) + { groups: $g }) }]' "$TMP/one.json" > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" | jq -r '"groups: \((.metadata_public.groups // []) | join(", "))"'
-    echo "Gateway-protected apps follow within 5 minutes. Grafana and Airflow are not connected to the SSO yet."
+    echo "Metrics and logs follow within 5 minutes. Grafana locks out a person without any of its groups just as fast,"
+    echo "but a changed role arrives at their next sign-in; to force that now: scripts/17-sso-users.sh signout $username"
+    echo "Airflow is not connected to the SSO yet."
     ;;
 
   password-link)
@@ -262,7 +264,7 @@ case $cmd in
     else
       id_of "$1"
       revoke_everything || die "$NOT_REVOKED"
-      echo "$1 is signed out everywhere: sessions ended and tokens revoked. Gateway-protected apps follow within 5 minutes."
+      echo "$1 is signed out everywhere: sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes."
     fi
     ;;
 
@@ -272,8 +274,8 @@ case $cmd in
     echo '[{ "op": "replace", "path": "/state", "value": "inactive" }]' > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" >/dev/null
     revoke_everything || die "$1 is inactive, but $NOT_REVOKED"
-    echo "$1 is inactive; sessions ended and tokens revoked. Gateway-protected apps follow within 5 minutes."
-    echo "Grafana and Airflow are not connected to the SSO yet: a local account there is not affected."
+    echo "$1 is inactive; sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes."
+    echo "A local account in Grafana or Airflow is not affected (Airflow is not connected to the SSO yet)."
     ;;
 
   enable)

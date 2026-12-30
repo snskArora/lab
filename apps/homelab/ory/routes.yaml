@@ -29,7 +29,7 @@ spec:
   rules:
     - matches:
         - path: { type: PathPrefix, value: /self-service }
-        - path: { type: PathPrefix, value: /sessions }
+        - path: { type: Exact, value: /sessions/whoami }
         - path: { type: PathPrefix, value: /schemas }
         - path: { type: PathPrefix, value: /.well-known/ory }
       backendRefs:

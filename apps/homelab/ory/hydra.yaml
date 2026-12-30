@@ -19,6 +19,10 @@ spec:
   install:
     crds: Skip
     remediation: { retries: 3 }
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
   test:
     enable: false
   values:

@@ -1,6 +1,6 @@
 # Connecting an app or tool to the SSO
 
-Status on 2026-12-29: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B is a draft until build step 5 (Grafana and Airflow), pattern C until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
+Status on 2026-12-30: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B: Grafana is written, Airflow is next. Pattern C is a draft until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 ## 1. Pick the pattern
 
@@ -169,7 +169,7 @@ Give the app:
 | Setting | Value |
 |---|---|
 | Issuer / discovery | `https://auth.sanskararora.in` |
-| Client id and secret | from a copy of the client's Secret in the app's own namespace (a pod cannot read a Secret of another namespace; `scripts/16-ory-secrets.sh` creates the copy from step 5 on), mounted as env vars, never written into a values file |
+| Client id and secret | from a copy of the client's Secret in the app's own namespace (a pod cannot read a Secret of another namespace; `scripts/16-ory-secrets.sh` creates the copy, one line per app at its end), mounted as env vars, never written into a values file |
 | Scopes | `openid offline_access email profile` (pattern B apps want the e-mail and a display name; add `email` and `profile` to the client's `scopeArray` too) |
 | Redirect URI | whatever the app documents; register that exact address in the `OAuth2Client` |
 | User id claim | `sub` |
@@ -181,13 +181,18 @@ Then:
 
 1. Map groups to the app's roles in the app's own config. No match must mean no access, not a default role.
 2. Turn off self-registration inside the app, and decide whether "create the user on first login" is on (it has to be for Grafana and Airflow).
-3. Keep one local admin for break-glass, with an email that no SSO user has, and refuse its login path on the public route so that it only works through the LAN Gateway.
+3. Keep one local admin for break-glass, with a username and email that no SSO user has, and refuse its login path on the public route so that it only works through the LAN Gateway.
 4. Make sure the app sees `X-Forwarded-Proto: https`; otherwise it builds `http://` callback addresses.
 5. Set the app's own session lifetime short enough that removing someone takes effect in reasonable time, or note that removing them also means deleting them in the app.
 
-Specifics for the two apps already planned (filled in with tested config in step 5):
+Specifics:
 
-- **Grafana**: `[auth.generic_oauth]`. The redirect address is derived from `root_url` only, so SSO works on exactly one hostname, `grafana.sanskararora.in`. One org for everybody (decided 2026-12-28): in the open-source build everyone in an org can query all its data sources, so letting someone into Grafana means letting them read all metrics and logs. One org per audience (`org_mapping`) is the way to real separation.
+- **Grafana** (written 2026-12-30, `apps/homelab/monitoring/grafana/grafana.yaml`): `[auth.generic_oauth]`, and the rules on its public route.
+  - The redirect address is derived from `root_url` only, so SSO works on exactly one hostname, `grafana.sanskararora.in`. The LAN name sends its SSO button there and keeps the local login form.
+  - Signature check: `validate_id_token` with `jwk_set_url`; off by default. `role_attribute_strict: true` turns "no matching group" into "no access".
+  - `use_refresh_token: true` makes Grafana refresh every 5 minutes and end the session when that is refused. It does not read the role again at a refresh.
+  - The Gateway refuses `POST /login` and `Authorization: Basic` on the public name (Grafana takes a password in both), and sends `GET /login` to the SSO, except when the `login_error` cookie says there is an error to show; without that exception a refused person would go round in a loop.
+  - One org for everybody (decided 2026-12-28): in the open-source build everyone in an org can query all its data sources, so letting someone into Grafana means letting them read all metrics and logs. One org per audience (`org_mapping`) is the way to real separation.
 - **Airflow**: FAB auth manager, `webserver_config.py` through `apiServer.apiServerConfig`, `AUTH_ROLES_MAPPING`. Keep `[api] base_url` unset. `POST /auth/token` accepts local passwords, so it has to be refused on the public name together with the login form.
 
 ## 5. Pattern C: machine client

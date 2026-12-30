@@ -39,6 +39,12 @@ spec:
       work_mem: 4MB
       maintenance_work_mem: 64MB
       max_connections: "100"
+    # The SSO databases: only their own role, only from pods, only with TLS. CNPG adds its own rules
+    # around these and ends with "any role, any database, with a password" for the rest.
+    pg_hba:
+      - hostssl kratos kratos 10.1.0.0/16 scram-sha-256
+      - hostssl hydra hydra 10.1.0.0/16 scram-sha-256
+      - host kratos,hydra all all reject
     # Synchronous while the replica is up; keeps accepting writes when it is down.
     synchronous:
       method: any

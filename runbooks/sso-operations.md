@@ -40,6 +40,7 @@ Then:
    scripts/17-sso-users.sh add <username> --email <email> --groups admins --name "<name>" --github-id <id>
    ```
 9. `scripts/18-sso-test-login.sh` shows a complete sign-in.
+10. On msi: `scripts/19-kubelet-authorization.sh --apply`. A fresh MicroK8s lets anyone with a cluster login use the kubelet, which includes running commands in the Postgres pod.
 
 ## After losing only the Postgres data
 
@@ -86,17 +87,29 @@ Both print what they copied. Other tools have their own sections in that file an
 
 ## A failed upgrade of Kratos or Hydra
 
-After one failed Helm upgrade (Postgres down for more than 10 minutes, registry unreachable), Flux does not try again and the old configuration keeps running. After every push that touches `kratos.yaml` or `hydra.yaml`:
+After a failed Helm upgrade (Postgres down for more than 10 minutes, registry unreachable) Flux tries again every 5 minutes until it works; it never goes back to an older version by itself, because the database may already have been changed for the new one. A mistake in the configuration keeps failing until it is corrected in git. After every push that touches `kratos.yaml` or `hydra.yaml`:
 
 ```
 flux get helmreleases -n ory
 ```
 
-If one is not `Ready`, fix the cause, then:
+If one is not `Ready`, fix the cause. To not wait for the next try:
 
 ```
 flux reconcile helmrelease <name> -n ory --force
 ```
+
+## The kubelet's permission check
+
+`scripts/19-kubelet-authorization.sh`, run on msi, makes the kubelet ask the API server what a caller may do. Without an argument it only checks. If `kubectl logs` or the metrics stop working later because of it: `scripts/19-kubelet-authorization.sh --rollback` on msi puts the old settings back. The dell node needs the same setting before it joins again; the script does not cover it.
+
+## Who may connect to the SSO databases
+
+`pg_hba` in `apps/homelab/postgres/cluster.yaml`: only the role `kratos` into the database `kratos`, only `hydra` into `hydra`, only from pods and only with TLS. `psql` from the LAN is refused for these two, also as `postgres`; use `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -d kratos`. The other databases are unchanged.
+
+## HTTPS only
+
+Cloudflare sends every `http://` address of the public names to `https://` and tells browsers to remember that for 6 months (HSTS), per name and not for all subdomains. Set in `infrastructure/iac/cloudflare` (`hstsMaxAge`). To undo it, set `hstsMaxAge: 0` and run `scripts/14-cloudflare.sh up`: a browser forgets it at its next visit. Removing the setting from the file changes nothing.
 
 ## Housekeeping of the databases
 

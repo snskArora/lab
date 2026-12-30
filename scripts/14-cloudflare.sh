@@ -25,7 +25,7 @@
 # State lives outside the repo in ~/.local/state/pulumi.
 #
 # Account token (Cloudflare dashboard -> Manage Account -> Account API Tokens -> Create Token -> Custom token):
-#   Zone / DNS / Edit, Zone / Zone / Read, Zone / Zone WAF / Edit, Zone / Cache Rules / Edit and
+#   Zone / DNS / Edit, Zone / Zone / Read, Zone / Zone Settings / Edit, Zone / Zone WAF / Edit, Zone / Cache Rules / Edit and
 #   Zone / Dynamic URL Redirects / Edit on sanskararora.in; Account / Cloudflare Tunnel / Edit,
 #   Account / Access: Apps and Policies / Edit, Account / Access: Service Tokens / Edit,
 #   Account / Access: Organizations, Identity Providers, and Groups / Edit, Account / Zero Trust / Edit
@@ -117,6 +117,7 @@ zone_id=$(jq -r '.result[0].id // empty' "$TMP/zone.json")
   die "zone $ZONE belongs to a different account than .pulumi.cloudflare.account_id"
 cf "/zones/$zone_id/dns_records?per_page=1" >/dev/null || die "token cannot read DNS records of $ZONE (needs Zone / DNS / Edit)"
 cf "/accounts/$account_id/cfd_tunnel?is_deleted=false&per_page=1" >/dev/null || die "token cannot read tunnels (needs Account / Cloudflare Tunnel / Edit)"
+cf "/zones/$zone_id/settings/always_use_https" >/dev/null || die "token cannot read the HTTPS settings of $ZONE (needs Zone / Zone Settings / Edit)"
 # 200 or 404 (no such ruleset yet) means the token may look; 403 means a missing permission.
 status() { curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -H @"$TMP/auth" "$API$1"; }
 for check in "http_ratelimit:Zone / Zone WAF / Edit" "http_request_cache_settings:Zone / Cache Rules / Edit" "http_request_dynamic_redirect:Zone / Dynamic URL Redirects / Edit"; do

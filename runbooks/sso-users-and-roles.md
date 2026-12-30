@@ -1,6 +1,6 @@
 # SSO users, groups and roles
 
-Status on 2026-12-29: the SSO is live for `metrics.` and `logs.` and the user script is in use. Grafana and Airflow are not connected yet: until build step 5 they have only their own local logins, on the public names too, and lines marked (step 5) describe the plan. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
+Status on 2026-12-30: the SSO is live for `metrics.` and `logs.`, Grafana's connection is written, and the user script is in use. Airflow is not connected yet: until it is, it has only its own local logins, on the public name too, and lines marked (step 5) describe the plan. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 This repo is public: never write a real email address, username list or GitHub id into this file or any tracked file.
 
@@ -16,7 +16,7 @@ This repo is public: never write a real email address, username list or GitHub i
 | Consent gate (`sso-ui`) | Which apps the person may log into at all | `metadata.allowed_groups` on the app's client in `apps/homelab/ory/clients.yaml` (see `sso-connect-an-app.md`) |
 | Envoy | Which routes, paths and methods | the app's `SecurityPolicy` |
 | vmauth | Which paths, metrics and log streams | One rule per group in `apps/homelab/monitoring/vmauth.yaml`, with a forced filter where wanted (see `sso-vmauth-rules.md`) |
-| Grafana (step 5) | Role | Role mapping in the Grafana values |
+| Grafana | Role | `role_attribute_path` in `apps/homelab/monitoring/grafana/grafana.yaml` |
 | Airflow (step 5) | Role | Role mapping in the Airflow values |
 
 Starting groups:
@@ -26,7 +26,7 @@ Starting groups:
 | `admins` | Listed in `allowed_groups` of every app, admin role in every app |
 | `metrics` | May read all metrics on `metrics.` |
 | `logs` | May read all logs on `logs.` |
-| `grafana` (step 5) | Viewer in Grafana. That includes reading **all** metrics and logs, because open-source Grafana cannot limit data sources inside an org: give it only to people who may |
+| `grafana` | Viewer in Grafana. That includes reading **all** metrics and logs, because open-source Grafana cannot limit data sources inside an org: give it only to people who may |
 | `airflow` (step 5) | `User` in Airflow: see and trigger DAGs, no connections or variables |
 
 Keep group names opaque and few (about 20 at most): the list travels in a browser cookie.
@@ -74,8 +74,8 @@ With no SMTP yet there is no self-service recovery. When SMTP arrives with alert
 
 | Change | How | Takes effect |
 |---|---|---|
-| Add to / remove from a group | `groups <user> --add/--remove` | `metrics.` and `logs.`: within 5 minutes, at the next token refresh. Grafana and Airflow: written here when step 5 has been tested |
-| Change what a group means in one tool | Edit that tool's mapping in git (table in section 1), commit, let Flux apply | Once Flux has applied it: `allowed_groups` at the next token refresh (within 5 minutes), the Gateway policy within seconds, vmauth within about a minute. No restart. Grafana and Airflow: written here in step 5 |
+| Add to / remove from a group | `groups <user> --add/--remove` | `metrics.` and `logs.`: within 5 minutes, at the next token refresh. Grafana: someone left without any of its groups is out within 5 minutes; a changed role (for example `admins` taken away, `grafana` kept) arrives only at their next sign-in, so run `signout <user>` as well. Airflow: written here when it is connected |
+| Change what a group means in one tool | Edit that tool's mapping in git (table in section 1), commit, let Flux apply | Once Flux has applied it: `allowed_groups` at the next token refresh (within 5 minutes), the Gateway policy within seconds, vmauth within about a minute. Grafana restarts by itself and uses the new mapping at each person's next sign-in. Airflow: written here in step 5 |
 | Give one person something nobody else has | Make a group for it. Do not write rules on a single user id; they are invisible later |  |
 
 ## 5. Adding a group
@@ -85,7 +85,7 @@ With no SMTP yet there is no self-service recovery. When SMTP arrives with alert
    - consent gate: which clients it may log into (`allowed_groups` of each client in `apps/homelab/ory/clients.yaml`);
    - Envoy: which routes / paths (`SecurityPolicy` `authorization.rules`);
    - vmauth: which rule it gets, and which filter is forced on it (`sso-vmauth-rules.md`);
-   - Grafana (step 5): which role;
+   - Grafana: which role;
    - Airflow (step 5): which role.
 3. Commit, let Flux apply.
 4. Assign people: `groups <user> --add <group>`.
@@ -98,7 +98,7 @@ With no SMTP yet there is no self-service recovery. When SMTP arrives with alert
 |---|---|---|
 | VictoriaMetrics | Per label set | vmauth forces a filter per group that the group cannot widen, if it is written as in `sso-vmauth-rules.md` |
 | VictoriaLogs | Per log stream (namespace, pod, container, node) | vmauth forces `extra_stream_filters` per group (`sso-vmauth-rules.md`) |
-| Grafana | Org, then folder and dashboard | One org per audience with data sources that point at vmauth with that audience's filters. Per-data-source permissions and custom roles are Enterprise only. Not set up: the decision for step 5 is one org |
+| Grafana | Org, then folder and dashboard | One org per audience with data sources that point at vmauth with that audience's filters. Per-data-source permissions and custom roles are Enterprise only. Not set up: one org for everybody (decided 2026-12-28) |
 | Airflow | Per DAG, per action | Custom FAB roles + `access_control` on each DAG |
 | Any gateway-wall app | Path and method | Envoy `authorization` rules |
 | Kubernetes, Postgres | Per service principal, short-lived | Workload IAM phase: Keto tuples + the act-as broker |
@@ -117,8 +117,8 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 ## 8. Offboarding
 
 1. `disable <user>`: marks the identity inactive, revokes their Kratos sessions and their Hydra consent and refresh tokens.
-2. Gateway-wall apps stop within 5 minutes.
-3. Once Grafana and Airflow are connected (step 5): check there for a session that is still open.
+2. Metrics, logs and Grafana stop within 5 minutes. Their account in Grafana stays in its user list, without a way in; delete it there if you like.
+3. Local accounts in Grafana and Airflow are separate. If the person has one, remove it there.
 4. Later, `delete <user>` if they are not coming back. Their `sub` is never reused.
 
 ## 9. Sign-in trouble
@@ -128,10 +128,13 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 - "An email containing a recovery link has been sent" on the recovery page: no email is ever sent, there is no mail server. The person has to ask you for a `password-link <user>`.
 - "No access to <app>": the account is in none of the app's groups. `groups <user> --add <group>`.
 
+- Grafana shows its own login page with an error after an SSO sign-in: most often a Grafana account with the same username or email already exists and is not tied to this SSO account (accounts are never matched by name or email, or somebody could take one over). Rename or delete the old one as the local admin on the LAN. The password form on that page does not work on the public name.
+- The account's other devices were signed out: that happens after every password change, on purpose.
+
 ## 10. Admin hygiene
 
 - Keep at least two ways for yourself to log in (GitHub and password), each with TOTP.
-- The break-glass admins in Grafana and Airflow are not SSO users. Their passwords live in `passwords.json`. From step 5 they work only on the LAN; until then also on the public names.
+- The break-glass admins in Grafana and Airflow are not SSO users. Their passwords live in `passwords.json`. Grafana's works only on the LAN (`https://grafana.lab.sanskararora.in`); Airflow's also on the public name until it is connected.
 - Cluster access (kubectl on the workstation) is above all of this: whoever has it can call the admin APIs. That is why the user script needs no SSO login, and why the workstation is part of the trust boundary.
 - Review `list` now and then: people with no TOTP enrolled, people in `admins`.
 - After any suspicion that a session cookie or token leaked: `signout --all`. Everyone signs in again. That ends sessions only: whoever held a session less than 15 minutes old could also have set a new password, TOTP or GitHub link. So check the person afterwards as in section 11.
@@ -151,4 +154,4 @@ scripts/17-sso-users.sh add <user> --email <email> --groups <groups> --name "<na
 scripts/17-sso-users.sh password-link <user>
 ```
 
-The person sets a new password and enrols TOTP in the same sitting. They get a new account id: `metrics.` and `logs.` do not care, but apps that store the id (Grafana and Airflow from step 5, koshpal) see a new user. Not run yet.
+The person sets a new password and enrols TOTP in the same sitting. They get a new account id: `metrics.` and `logs.` do not care, but apps that store the id (Grafana, koshpal, Airflow from step 5) see a new user. Grafana refuses that new user while the old account with the same username or email exists: delete it there first, as the local admin on the LAN (Administration -> Users and access -> Users). Not run yet.

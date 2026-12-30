@@ -60,6 +60,8 @@ kubectl -n ory get oauth2client
 
 Deleting the object removes the client and its tokens from Hydra; Flux puts the object back and hydra-maester registers it with the new secret. Between the two, logins to that app fail. Afterwards open the app once and sign in.
 
+For Grafana (`grafana` instead of `vmui-metrics`) also run `kubectl -n monitoring rollout restart deploy/grafana`: it reads its copy of the secret, `grafana-oidc`, only at start.
+
 ### GitHub OAuth App (new or replaced)
 
 On GitHub: Settings -> Developer settings -> OAuth Apps -> New OAuth App. Homepage `https://auth.sanskararora.in`; redirect URI, exactly and without a wildcard: `https://auth.sanskararora.in/self-service/methods/oidc/callback/github`; device flow off. Generate a client secret, then:

@@ -17,6 +17,10 @@ spec:
         namespace: flux-system
   install:
     remediation: { retries: 3 }
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
   test:
     enable: false
   values:
@@ -196,6 +200,9 @@ spec:
               enabled: true
               use: link
               ui_url: https://auth.sanskararora.in/recovery
+              after:
+                hooks:
+                  - hook: revoke_active_sessions
             login:
               ui_url: https://auth.sanskararora.in/login
               lifespan: 10m
@@ -203,6 +210,11 @@ spec:
               ui_url: https://auth.sanskararora.in/settings
               required_aal: highest_available
               privileged_session_max_age: 15m
+              # A new password ends the account's other sessions.
+              after:
+                password:
+                  hooks:
+                    - hook: revoke_active_sessions
             error:
               ui_url: https://auth.sanskararora.in/error
             logout:

@@ -205,6 +205,9 @@ rate_limits = cfg.get_object("rateLimits") or []
 cache_hosts = cfg.get_object("cacheHosts") or []
 redirects = cfg.get_object("hostRedirects") or []
 validate_rules(zone_name, service_apps, rate_limits, cache_hosts, redirects)
+hsts_max_age = cfg.get_int("hstsMaxAge")
+if hsts_max_age is not None and not 0 <= hsts_max_age <= 31536000:
+    fail("hstsMaxAge: seconds, from 0 (tells browsers to forget it) to 31536000 (a year)")
 private_nets = cfg.get_object("privateNetworks") or []
 validate_private_networks(private_nets)
 users = load_users(USERS_FILE) if private_nets else []
@@ -304,6 +307,23 @@ for app in service_apps:
         app_launcher_visible=False,
     )
     service_tokens[name] = {"clientId": token.client_id, "clientSecret": token.client_secret, "expiresAt": token.expires_at}
+
+# HTTPS only, for every proxied name. HSTS covers each name a browser has visited, not all subdomains:
+# *.lab names are not Cloudflare's. Removing these from the program leaves the zone as it is.
+if hsts_max_age is not None:
+    cloudflare.ZoneSetting("always-use-https", zone_id=zone.id, setting_id="always_use_https", value="on")
+    cloudflare.ZoneSetting(
+        "hsts",
+        zone_id=zone.id,
+        setting_id="security_header",
+        value={"strict_transport_security": {
+            "enabled": hsts_max_age > 0,
+            "max_age": hsts_max_age,
+            "include_subdomains": False,
+            "preload": False,
+            "nosniff": False,
+        }},
+    )
 
 if rate_limits:
     cloudflare.Ruleset(

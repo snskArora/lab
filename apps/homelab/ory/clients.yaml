@@ -40,6 +40,27 @@ spec:
   metadata:
     allowed_groups: [logs, admins]
 ---
+# Grafana signs people in itself, so it needs no ReferenceGrant: script 16 puts a copy of the secret
+# into its namespace.
+apiVersion: hydra.ory.sh/v1alpha1
+kind: OAuth2Client
+metadata:
+  name: grafana
+  namespace: ory
+spec:
+  clientName: Grafana
+  secretName: oidc-grafana
+  grantTypes: [authorization_code, refresh_token]
+  responseTypes: [code]
+  scopeArray: [openid, offline_access, email, profile]
+  tokenEndpointAuthMethod: client_secret_basic
+  redirectUris:
+    - https://grafana.sanskararora.in/login/generic_oauth
+  postLogoutRedirectUris:
+    - https://grafana.sanskararora.in/
+  metadata:
+    allowed_groups: [grafana, admins]
+---
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
 metadata:

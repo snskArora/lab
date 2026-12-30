@@ -191,6 +191,10 @@ for client in "${CLIENTS[@]}"; do
   apply "oidc-$client" client-id="$TMP/client-id-$client" client-secret="$TMP/client-$client"
 done
 
+# Grafana signs people in itself and reads its client secret as an environment variable.
+kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+NS=monitoring apply grafana-oidc GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET="$TMP/client-grafana"
+
 save '.ory |= ((. // {}) | .issuer = "https://auth.sanskararora.in" | .github.callback = "https://auth.sanskararora.in/self-service/methods/oidc/callback/github")'
 echo "Ory secrets recorded in $FILE (section .ory, mode 600, gitignored)."
 echo "Pods read these at start: after changing a value, restart with"

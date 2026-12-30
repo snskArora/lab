@@ -44,6 +44,7 @@ config:
   lab-cloudflare:serviceTokenApps:
     - name: flux-hooks
       hostname: hooks.sanskararora.in
+  lab-cloudflare:hstsMaxAge: 15552000
   lab-cloudflare:rateLimits:
     - hostname: hooks.sanskararora.in
       requestsPer10s: 5
