@@ -1,0 +1,9 @@
+{
+  // app_role is checked in public-sso.yaml and vmauth.yaml.
+  "app": "metrics",
+  "title": "Metrics",
+  "client": "vmui-metrics",
+  "roles": [
+    { "name": "metrics.read", "title": "Query all metrics", "app_role": "read", "viewer": true },
+  ],
+}

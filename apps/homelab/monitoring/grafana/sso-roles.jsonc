@@ -1,0 +1,12 @@
+{
+  // Lowest role first: someone with several gets the last one they hold.
+  // app_role is one of Grafana's own roles (role_attribute_path in grafana.yaml).
+  "app": "grafana",
+  "title": "Grafana",
+  "client": "grafana",
+  "roles": [
+    { "name": "grafana.view", "title": "See dashboards and query all metrics and logs", "app_role": "Viewer", "viewer": true },
+    { "name": "grafana.edit", "title": "Change dashboards", "app_role": "Editor" },
+    { "name": "grafana.admin", "title": "Manage Grafana", "app_role": "Admin" },
+  ],
+}

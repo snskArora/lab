@@ -42,6 +42,12 @@ spec:
               value: http://kratos-admin.ory.svc.cluster.local
             - name: HYDRA_ADMIN_URL
               value: http://hydra-admin.ory.svc.cluster.local:4445
+            - name: KETO_READ_URL
+              value: http://keto-read.ory.svc.cluster.local
+            - name: KETO_WRITE_URL
+              value: http://keto-write.ory.svc.cluster.local
+            - name: SSO_ROLES_DIR
+              value: /roles
             - name: TOKEN_HOOK_KEY_FILE
               value: /secrets/tokenHookKey
             - name: LOOKUP_CLIENT
@@ -55,6 +61,9 @@ spec:
           volumeMounts:
             - name: secrets
               mountPath: /secrets
+              readOnly: true
+            - name: roles
+              mountPath: /roles
               readOnly: true
           readinessProbe:
             httpGet:
@@ -80,6 +89,10 @@ spec:
           secret:
             secretName: sso-ui-secrets
             defaultMode: 0444
+        # Made in apps/homelab/kustomization.yaml from the sso-roles files.
+        - name: roles
+          configMap:
+            name: sso-roles
 ---
 apiVersion: v1
 kind: Service

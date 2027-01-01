@@ -44,7 +44,8 @@ spec:
     pg_hba:
       - hostssl kratos kratos 10.1.0.0/16 scram-sha-256
       - hostssl hydra hydra 10.1.0.0/16 scram-sha-256
-      - host kratos,hydra all all reject
+      - hostssl keto keto 10.1.0.0/16 scram-sha-256
+      - host kratos,hydra,keto all all reject
     # Synchronous while the replica is up; keeps accepting writes when it is down.
     synchronous:
       method: any
@@ -79,6 +80,11 @@ spec:
         login: true
         passwordSecret:
           name: pg-hydra
+      - name: keto
+        ensure: present
+        login: true
+        passwordSecret:
+          name: pg-keto
       - name: koshpal
         ensure: present
         login: true
@@ -135,7 +141,7 @@ spec:
     - name: koshpal
       owner: koshpal
 ---
-# Ory Kratos (identities) and Hydra (OAuth2): one database each, owned by its own role.
+# Ory Kratos (identities), Hydra (OAuth2) and Keto (roles): one database each, owned by its own role.
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
@@ -157,3 +163,14 @@ spec:
     name: pg
   name: hydra
   owner: hydra
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: pg-keto
+  namespace: databases
+spec:
+  cluster:
+    name: pg
+  name: keto
+  owner: keto

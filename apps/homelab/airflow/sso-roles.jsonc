@@ -1,0 +1,12 @@
+{
+  // Lowest role first: someone with several gets the last one they hold.
+  // app_role is mapped in AUTH_ROLES_MAPPING in helmrelease.yaml.
+  "app": "airflow",
+  "title": "Airflow",
+  "client": "airflow",
+  "roles": [
+    { "name": "airflow.view", "title": "See DAGs and runs", "app_role": "Viewer", "viewer": true },
+    { "name": "airflow.trigger", "title": "See and trigger DAGs", "app_role": "User" },
+    { "name": "airflow.admin", "title": "Manage Airflow", "app_role": "Admin" },
+  ],
+}

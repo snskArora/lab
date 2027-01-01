@@ -1,0 +1,9 @@
+{
+  // app_role is checked in public-sso.yaml and vmauth.yaml.
+  "app": "logs",
+  "title": "Logs",
+  "client": "vmui-logs",
+  "roles": [
+    { "name": "logs.read", "title": "Query all logs", "app_role": "read", "viewer": true },
+  ],
+}

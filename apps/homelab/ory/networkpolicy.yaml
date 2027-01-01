@@ -179,3 +179,24 @@ spec:
       ports:
         - port: 3002
           protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keto
+  namespace: ory
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keto
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: sso-ui
+      ports:
+        - port: 4466
+          protocol: TCP
+        - port: 4467
+          protocol: TCP

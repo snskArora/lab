@@ -1,0 +1,11 @@
+{
+  // sso-ui checks these itself, so they have no client and no app_role.
+  // iam.viewer and iam.role.assign take effect with the management page.
+  "app": "iam",
+  "title": "Single sign-on",
+  "roles": [
+    { "name": "iam.viewer", "title": "See people, roles, service accounts and who holds what", "viewer": true },
+    { "name": "iam.new_user.invite", "title": "Create invite links" },
+    { "name": "iam.role.assign", "title": "Give and take roles" },
+  ],
+}

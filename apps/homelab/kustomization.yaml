@@ -9,3 +9,13 @@ resources:
   - exposed_sites
   - koshpal
   - media
+# The roles of every app, kept next to the app and read by sso-ui. A change restarts sso-ui.
+configMapGenerator:
+  - name: sso-roles
+    namespace: ory
+    files:
+      - airflow.jsonc=airflow/sso-roles.jsonc
+      - grafana.jsonc=monitoring/grafana/sso-roles.jsonc
+      - iam.jsonc=ory/sso-roles.jsonc
+      - logs.jsonc=monitoring/sso-roles-logs.jsonc
+      - metrics.jsonc=monitoring/sso-roles-metrics.jsonc

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# People in the SSO (Ory Kratos): add, list, groups, password link, sign-out, lost TOTP, disable, delete.
+# People in the SSO: accounts (Ory Kratos) and their roles (Ory Keto): add, list, roles, password link, sign-out, lost TOTP, disable, delete.
 # Run on sunny. Guide: runbooks/sso-users-and-roles.md
 #
-# Kratos' and Hydra's admin APIs have no route on any Gateway. This script reaches them through a
+# The admin APIs of Kratos, Hydra and Keto have no route on any Gateway. This script reaches them through a
 # kubectl port-forward that lives only while the script runs, so whoever can run it needs cluster
 # access, not an SSO login.
 set -euo pipefail
@@ -11,6 +11,7 @@ NS=ory
 # Port-forwards listen on a random loopback address, so that a page open in a browser cannot find them
 # (other programs running on this machine still can).
 ADDR="127.$((RANDOM % 254 + 1)).$((RANDOM % 254 + 1)).$((RANDOM % 254 + 1))"
+NAMES_RE='^[a-z0-9][a-z0-9_.-]*(,[a-z0-9][a-z0-9_.-]*)*$'
 GROUPS_RE='^[a-z0-9][a-z0-9-]{0,31}(,[a-z0-9][a-z0-9-]{0,31})*$'
 USER_RE='^[a-z0-9][a-z0-9._-]{2,31}$'
 
@@ -18,16 +19,20 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/17-sso-users.sh <command>
 
-  list [--no-groups]                     everyone, or only people without a group: username, state, TOTP, GitHub, groups
+  list [--no-roles]                      everyone, or only people without a role: username, state, TOTP, GitHub, roles
   show <username>                        one person in detail
-  add <username> --email <email> --groups <g1,g2> [--name <name>] [--github-id <numeric id>]
-  groups <username> [--add <g1,g2>] [--remove <g1,g2>]
+  add <username> --email <email> --roles <r1,r2> [--groups <g1,g2>] [--name <name>] [--github-id <numeric id>]
+  roles                                  every role and bundle that exists
+  roles <username> [--add <r1,r2>] [--remove <r1,r2>]
+  groups <username> [--add <g1,g2>] [--remove <g1,g2>]     only koshpal still uses groups
   password-link <username>               one-time link (1 hour) to set a new password
   signout <username> | --all             end sessions and revoke tokens, account stays active
   reset-totp <username>                  delete a lost TOTP and end their sessions
   disable <username>                     switch off, end sessions, revoke tokens
   enable <username>
   delete <username>
+
+A role looks like grafana.view; a bundle (admins, viewer, ...) is a set of roles. --roles takes both.
 
 The numeric GitHub id:  curl -s https://api.github.com/users/<github-username> | jq .id
 USAGE
@@ -72,6 +77,16 @@ hydra() { # started only by the commands that need it
   HYDRA="http://$ADDR:$PORT"
 }
 
+KETO_READ="" KETO_WRITE="" LIVE=""
+keto() {
+  [[ -n $KETO_READ ]] && return 0
+  forward keto-read 80; KETO_READ="http://$ADDR:$PORT"
+}
+keto_write() {
+  [[ -n $KETO_WRITE ]] && return 0
+  forward keto-write 80; KETO_WRITE="http://$ADDR:$PORT"
+}
+
 # call <method> <url> [json file]: body on stdout, dies on an HTTP error
 call() {
   local method=$1 url=$2 body=${3:-} code
@@ -105,17 +120,69 @@ id_of() {
   [[ -n $ID ]] || die "no person with username $1"
 }
 
+# tuples <namespace>: every entry of Role or Bundle, as one JSON list in $TMP/<namespace>.json
+tuples() {
+  local token=""
+  : > "$TMP/pages"
+  keto
+  while :; do
+    call GET "$KETO_READ/relation-tuples?namespace=$1&page_size=500&page_token=$(jq -rn --arg t "$token" '$t | @uri')" > "$TMP/page"
+    cat "$TMP/page" >> "$TMP/pages"
+    token=$(jq -r '.next_page_token // ""' "$TMP/page")
+    [[ -n $token ]] || break
+  done
+  jq -s '[.[].relation_tuples[]?]' "$TMP/pages" > "$TMP/$1.json"
+}
+# held: $TMP/held.json, person id -> the roles and bundles given to them directly
+held() {
+  tuples Role
+  tuples Bundle
+  jq -s 'add | map(select(.subject_set.namespace == "User")) | group_by(.subject_set.object)
+    | map({ key: .[0].subject_set.object, value: (map(.object) | unique) }) | from_entries' "$TMP/Role.json" "$TMP/Bundle.json" > "$TMP/held.json"
+}
+held_by() { jq -r --arg id "$1" '(.[$id] // []) | join(",")' "$TMP/held.json"; }
+# known: $TMP/known.json, every live role (asked from sso-ui) and every bundle that holds one
+known() {
+  forward sso-ui 3001
+  LIVE="http://$ADDR:$PORT"
+  call GET "$LIVE/roles" > "$TMP/live.json"
+  jq -n --slurpfile l "$TMP/live.json" --slurpfile r "$TMP/Role.json" '
+    { roles: [$l[0].apps[].roles[].name], bundles: ([$r[0][] | select(.subject_set.namespace == "Bundle") | .subject_set.object] | unique) }' > "$TMP/known.json"
+}
+check_names() {
+  [[ -z $1 || $1 =~ $NAMES_RE ]] || die "not a valid role list: '$1' (names separated by single commas)"
+}
+# check_roles <list>: every name is a live role or an existing bundle. Needs held and known first.
+check_roles() {
+  local bad
+  check_names "$1"
+  bad=$(jq -r --arg a "$1" '($a | split(",") | map(select(. != ""))) - .roles - .bundles | join(", ")' "$TMP/known.json")
+  [[ -z $bad ]] || die "no such role or bundle: $bad. Nothing was changed. All of them: scripts/17-sso-users.sh roles"
+}
+# change_roles <person id> <add> <remove>: one request, so all of it happens or nothing
+change_roles() {
+  jq -n --arg id "$1" --arg a "$2" --arg r "$3" --arg have "$(held_by "$1")" '
+    def list: split(",") | map(select(. != "")) | unique;
+    def entry($action): { action: $action, relation_tuple: { namespace: (if contains(".") then "Role" else "Bundle" end), object: ., relation: "members",
+      subject_set: { namespace: "User", object: $id, relation: "" } } };
+    [(($a | list) - ($have | list))[] | entry("insert")] + [($r | list)[] | entry("delete")]' > "$TMP/tuples.json"
+  [[ $(jq length "$TMP/tuples.json") -eq 0 ]] && return 0
+  keto_write
+  call PATCH "$KETO_WRITE/admin/relation-tuples" "$TMP/tuples.json" >/dev/null
+}
+
 check_groups() {
   [[ -z $1 || $1 =~ $GROUPS_RE ]] || die "not a valid group list: '$1' (names of lowercase letters, digits and dashes, separated by single commas)"
 }
 
-describe() { # one identity JSON on stdin
-  jq -r '"username: \(.traits.username)",
+describe() { # one identity JSON on stdin; needs held
+  jq -r --arg roles "$(held_by "$ID")" '"username: \(.traits.username)",
          "name:     \(.traits.name // "")",
          "email:    \(.traits.email)\(if (.metadata_public // {} | has("email_verified") | not) then " (set by the admin)" elif .metadata_public.email_verified == .traits.email then " (verified)" else " (NOT verified)" end)",
          "id:       \(.id)",
          "state:    \(.state)",
-         "groups:   \((.metadata_public.groups // []) | join(", "))",
+         "roles:    \($roles | gsub(","; ", "))",
+         "groups:   \((.metadata_public.groups // []) | join(", ")) (only koshpal uses these)",
          "totp:     \(if (.credentials // {}) | has("totp") then "enrolled" else "NOT enrolled" end)",
          "github:   \(if (.credentials.oidc.identifiers // []) | length > 0 then "linked (\(.credentials.oidc.identifiers | join(", ")))" else "not linked" end)",
          "created:  \(.created_at)"'
@@ -136,18 +203,19 @@ cmd=$1
 shift
 case $cmd in
   list)
-    [[ $# -eq 0 || ($# -eq 1 && $1 == --no-groups) ]] || die "usage: list [--no-groups]"
+    [[ $# -eq 0 || ($# -eq 1 && $1 == --no-roles) ]] || die "usage: list [--no-roles]"
     all_identities
+    held
     invites=$(jq '[.[] | select(.state == "inactive" and (.traits.username | startswith("invite-")))] | length' "$TMP/all.json")
-    printf '%-20s %-9s %-13s %-11s %s\n' USERNAME STATE TOTP GITHUB GROUPS
-    for id in $(jq -r --arg only "${1:-}" 'sort_by(.traits.username) | .[]
+    printf '%-20s %-9s %-13s %-11s %s\n' USERNAME STATE TOTP GITHUB ROLES
+    for id in $(jq -r --arg only "${1:-}" --slurpfile held "$TMP/held.json" 'sort_by(.traits.username) | .[]
         | select((.state == "inactive" and (.traits.username | startswith("invite-"))) | not)
-        | select($only == "" or ((.metadata_public.groups // []) | length == 0)) | .id' "$TMP/all.json"); do
+        | select($only == "" or ($held[0][.id] == null)) | .id' "$TMP/all.json"); do
       call GET "$KRATOS/admin/identities/$id" |
-        jq -r '[.traits.username, .state,
+        jq -r --arg roles "$(held_by "$id")" '[.traits.username, .state,
                 (if (.credentials // {}) | has("totp") then "enrolled" else "NOT enrolled" end),
                 (if (.credentials.oidc.identifiers // []) | length > 0 then "linked" else "-" end),
-                ((.metadata_public.groups // []) | join(","))] | @tsv' |
+                $roles] | @tsv' |
         awk -F'\t' '{ printf "%-20s %-9s %-13s %-11s %s\n", $1, $2, $3, $4, $5 }'
     done
     echo "Invite links not used yet, expired ones included: $invites (https://auth.sanskararora.in/invites)"
@@ -156,17 +224,19 @@ case $cmd in
   show)
     [[ $# -eq 1 ]] || die "usage: show <username>"
     id_of "$1"
+    held
     call GET "$KRATOS/admin/identities/$ID" | describe
     ;;
 
   add)
-    [[ $# -ge 1 ]] || die "usage: add <username> --email <email> --groups <g1,g2> [--name <name>] [--github-id <id>]"
+    [[ $# -ge 1 ]] || die "usage: add <username> --email <email> --roles <r1,r2> [--groups <g1,g2>] [--name <name>] [--github-id <id>]"
     username=$1; shift
-    email="" name="" groups="" github=""
+    email="" name="" roles="" groups="" github=""
     while [[ $# -gt 0 ]]; do
       case $1 in
         --email) need "$@"; email=$2; shift 2 ;;
         --name) need "$@"; name=$2; shift 2 ;;
+        --roles) need "$@"; roles=$2; shift 2 ;;
         --groups) need "$@"; groups=$2; shift 2 ;;
         --github-id) need "$@"; github=$2; shift 2 ;;
         *) die "unknown option $1" ;;
@@ -174,8 +244,11 @@ case $cmd in
     done
     [[ $username =~ $USER_RE ]] || die "username: 3 to 32 of lowercase letters, digits, dot, dash, underscore; starts with a letter or digit"
     [[ $email =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || die "--email is required"
-    [[ -n $groups ]] || die "--groups is required (a person with no group can open nothing)"
+    [[ -n $roles ]] || die "--roles is required (a person with no role can open nothing)"
     check_groups "$groups"
+    held
+    known
+    check_roles "$roles"
     [[ -z $github || $github =~ ^[0-9]+$ ]] || die "--github-id must be the numeric id, not the username"
     all_identities
     jq -e --arg u "$username" 'all(.[]; .traits.username != $u)' "$TMP/all.json" >/dev/null || die "username $username is taken"
@@ -195,6 +268,8 @@ case $cmd in
       + (if $gh != "" then { credentials: { oidc: { config: { providers: [{ provider: "github", subject: $gh }] } } } } else {} end)' > "$TMP/new.json"
     call POST "$KRATOS/admin/identities" "$TMP/new.json" > "$TMP/created.json"
     ID=$(jq -r .id "$TMP/created.json")
+    change_roles "$ID" "$roles" ""
+    held
     call GET "$KRATOS/admin/identities/$ID" | describe
     echo
     if [[ -n $github ]]; then
@@ -203,6 +278,40 @@ case $cmd in
       echo "Next: $0 password-link $username"
     fi
     echo "Nothing opens for them until they enrol TOTP on the settings page."
+    ;;
+
+  roles)
+    held
+    known
+    if [[ $# -eq 0 ]]; then
+      jq -r '.apps[] | "\(.title)", (.roles[] | "  \(.name)\t\(.title)")' "$TMP/live.json" | awk -F'\t' '{ printf "%-24s %s\n", $1, $2 }'
+      echo "Bundles"
+      jq -r 'map(select(.subject_set.namespace == "Bundle")) | group_by(.subject_set.object)[] | "  \(.[0].subject_set.object)\t\(map(.object) | unique | join(", "))"' "$TMP/Role.json" |
+        awk -F'\t' '{ printf "%-24s %s\n", $1, $2 }'
+      exit 0
+    fi
+    username=$1; shift
+    add="" remove=""
+    while [[ $# -gt 0 ]]; do
+      case $1 in
+        --add) need "$@"; add=$2; shift 2 ;;
+        --remove) need "$@"; remove=$2; shift 2 ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    check_roles "$add"
+    check_names "$remove"
+    id_of "$username"
+    missing=$(jq -nr --arg r "$remove" --arg h "$(held_by "$ID")" '($r | split(",") | map(select(. != ""))) - ($h | split(",")) | join(", ")')
+    [[ -z $missing ]] || die "$username was not given: $missing. Nothing was changed"
+    if [[ -n $add || -n $remove ]]; then
+      change_roles "$ID" "$add" "$remove"
+      held
+      echo "Metrics and logs follow within 5 minutes. Grafana locks out a person without any of its roles just as fast,"
+      echo "but a changed role arrives at their next sign-in; to force that now: scripts/17-sso-users.sh signout $username"
+      echo "Airflow follows within 15 minutes, for changed roles too."
+    fi
+    echo "roles: $(held_by "$ID")"
     ;;
 
   groups)
@@ -230,9 +339,7 @@ case $cmd in
       ((.metadata_public.groups // []) + ($a | split(",")) - ($r | split(",")) | map(select(. != "")) | unique) as $g
       | [{ op: "add", path: "/metadata_public", value: ((.metadata_public // {}) + { groups: $g }) }]' "$TMP/one.json" > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" | jq -r '"groups: \((.metadata_public.groups // []) | join(", "))"'
-    echo "Metrics and logs follow within 5 minutes. Grafana locks out a person without any of its groups just as fast,"
-    echo "but a changed role arrives at their next sign-in; to force that now: scripts/17-sso-users.sh signout $username"
-    echo "Airflow follows within 15 minutes, for roles too."
+    echo "Only koshpal uses groups. For every other app: scripts/17-sso-users.sh roles $username"
     ;;
 
   password-link)
@@ -297,6 +404,8 @@ case $cmd in
     read -rp "Delete $1 for good? Type the username to confirm: " ok
     [[ $ok == "$1" ]] || die "nothing changed"
     revoke_everything || die "$1 was not deleted: $NOT_REVOKED"
+    held
+    change_roles "$ID" "" "$(held_by "$ID")"
     call DELETE "$KRATOS/admin/identities/$ID" >/dev/null
     echo "$1 deleted."
     ;;

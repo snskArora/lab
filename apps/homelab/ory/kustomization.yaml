@@ -5,6 +5,7 @@ resources:
   - source.yaml
   - kratos.yaml
   - hydra.yaml
+  - keto.yaml
   - login-ui.yaml
   - sso-ui.yaml
   - automation.yaml

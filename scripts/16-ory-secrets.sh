@@ -131,7 +131,7 @@ ask() {
   fi
 }
 
-for user in kratos hydra; do
+for user in kratos hydra keto; do
   jq -r --arg u "$user" '.postgres.users[$u] // empty' "$FILE" | tr -d '\n' > "$TMP/pg-$user"
   [[ -s $TMP/pg-$user ]] || die "no Postgres password for $user in $FILE; run scripts/07-postgres-secrets.sh first"
   # The passwords are hex (script 07), so they need no URL escaping.
@@ -178,6 +178,7 @@ apply() { # apply <secret name> <key=file>...
 apply kratos-secrets dsn="$TMP/dsn-kratos" secretsDefault="$TMP/kratos-default" secretsCookie="$TMP/kratos-cookie" \
   secretsCipher="$TMP/kratos-cipher" oidcProviders="$TMP/oidc-providers"
 apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secretsCookie="$TMP/hydra-cookie" tokenHookAuth="$TMP/hook-auth"
+apply keto-secrets dsn="$TMP/dsn-keto"
 apply login-ui-secrets cookieSecret="$TMP/ui-cookie" csrfSecret="$TMP/ui-csrf"
 apply sso-ui-secrets tokenHookKey="$TMP/hook-key" lookupKoshpalKey="$TMP/lookup-koshpal"
 # koshpal's copy of its lookup key, in its own namespace because a pod cannot read another one's Secrets.

@@ -1,0 +1,106 @@
+# Who holds which role (Ory Keto). Its APIs have no login: only sso-ui reaches them (networkpolicy.yaml).
+# The connection string comes from scripts/16-ory-secrets.sh (Secret keto-secrets).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keto-namespaces
+  namespace: ory
+data:
+  namespaces.ts: |
+    import { Namespace, SubjectSet } from "@ory/keto-namespace-types"
+
+    // The object is the account's Kratos id.
+    class User implements Namespace {}
+
+    // A named set of roles. Being a member gives every role the bundle holds.
+    class Bundle implements Namespace {
+      related: {
+        members: User[]
+      }
+    }
+
+    // One role from an app's sso-roles.jsonc, such as grafana.edit.
+    class Role implements Namespace {
+      related: {
+        members: (User | SubjectSet<Bundle, "members">)[]
+      }
+    }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keto
+  namespace: ory
+spec:
+  interval: 30m
+  timeout: 10m
+  chart:
+    spec:
+      chart: keto
+      version: "0.65.0"
+      sourceRef:
+        kind: HelmRepository
+        name: ory
+        namespace: flux-system
+  install:
+    remediation: { retries: 3 }
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  test:
+    enable: false
+  values:
+    image:
+      tag: "v26.2.0@sha256:bfdb8b9e283aedbd9e1d005c44eb1bbefd2096b2cb5b5aa0b7360b6e39c178d2"
+    secret:
+      enabled: false
+      nameOverride: keto-secrets
+    job:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+    deployment:
+      automountServiceAccountToken: false
+      resources:
+        requests:
+          cpu: 20m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
+      # Postgres can take minutes after a node restart.
+      startupProbe:
+        initialDelaySeconds: 1
+        periodSeconds: 2
+        timeoutSeconds: 2
+        failureThreshold: 150
+        successThreshold: 1
+      extraEnv:
+        - name: SQA_OPT_OUT
+          value: "true"
+      extraVolumes:
+        - name: namespaces
+          configMap:
+            name: keto-namespaces
+      extraVolumeMounts:
+        - name: namespaces
+          mountPath: /etc/keto
+          readOnly: true
+    keto:
+      automigration:
+        enabled: true
+        type: job
+      config:
+        log:
+          level: info
+          format: json
+          leak_sensitive_values: false
+        namespaces:
+          location: file:///etc/keto/namespaces.ts
+        # Keto stops looking at these limits and then answers "no". The defaults are 100 wide and 10 a batch.
+        limit:
+          max_read_width: 10000
+          max_batch_check_size: 200
