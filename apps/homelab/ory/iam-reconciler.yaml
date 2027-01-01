@@ -27,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: iam-reconciler
-          image: ghcr.io/snskarora/tools/iam-reconciler:20270101000000-0000000 # {"$imagepolicy": "flux-system:iam-reconciler"}
+          image: ghcr.io/snskarora/tools/iam-reconciler:20270101021206-976bb0c@sha256:408f5f31e82d9d5a9a2d8359b3c4f5584ed272716dbcb8b4a437f07fc689d72c # {"$imagepolicy": "flux-system:iam-reconciler"}
           ports:
             - name: http
               containerPort: 3000
