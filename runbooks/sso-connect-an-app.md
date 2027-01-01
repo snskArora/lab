@@ -41,6 +41,7 @@ Write the app's roles into a file next to the app, for example `apps/homelab/mya
 ```
 
 - `client` is the client id from section 2.2. `app_role` is what the app receives in the claim `role`.
+- `"check"` and `"adds_up"` are for apps that `sso-ui` knows how to check: today `"check": "grafana"`, and `"check": "airflow"` with `"adds_up": true`. Leave both out for a new app. An app with `adds_up` gets the claim `roles` (a list) instead of `role`.
 - `"viewer": true` gives the role to everybody with the bundle `viewer`. Leave it out for a sensitive app. `admins` gets every role by itself.
 - Add the file to the list in `apps/homelab/kustomization.yaml`: `- myapp.jsonc=myapp/sso-roles.jsonc`.
 

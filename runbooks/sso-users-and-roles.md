@@ -10,7 +10,7 @@ This repo is public: never write a real email address, username list or GitHub i
 - A person logs in with **GitHub** or **username + password**, then always a **TOTP** code.
 - A person holds **roles**. A role belongs to one app and says what they may do there, such as `grafana.edit`.
 - A **bundle** is a named set of roles. Giving somebody a bundle gives every role in it, also ones added later.
-- Keto stores who holds what. `sso-ui` asks it at every sign-in and every token refresh, and puts the app's own name for the role into the token (`role`: `Editor`). Someone with several roles in one app gets the highest. No role in an app means no access to it.
+- Keto stores who holds what. `sso-ui` asks it at every sign-in and every token refresh, and puts the app's own name for the role into the token (`role`: `Editor`). Someone with several roles in one app gets the highest, except in Airflow: it gets all of them (`roles`), and they add up. No role in an app means no access to it.
 - **If Keto is down, sign-ins and refreshes are refused** (decided 2027-01-01): metrics, logs and Grafana close within 5 minutes, Airflow within 15. The LAN names still work with the local logins.
 
 Which roles exist is decided in git, in one file per app:
@@ -27,7 +27,7 @@ Every Grafana role can query **all** metrics and logs, because open-source Grafa
 
 | Bundle | Holds | Kept up to date by |
 |---|---|---|
-| `admins` | Every role in the files | `sso-ui`, each time it starts |
+| `admins` | Every role in the files, and every custom role | `sso-ui`, each time it starts and when a custom role is made |
 | `viewer` | `iam.viewer` and the view role of every app (marked `"viewer": true` in the files) | `sso-ui`, each time it starts |
 | `grafana`, `airflow`, `metrics`, `logs` | The role the old group of that name gave | made once by `scripts/21-sso-copy-groups.sh` |
 
@@ -117,17 +117,42 @@ With no SMTP yet there is no self-service recovery. When SMTP arrives with alert
 
 ## 5. Adding a role
 
-1. Add a line to the app's `sso-roles.jsonc`, in the right place: **lowest first**, because someone with several roles gets the last one they hold. `//` comments and trailing commas are allowed.
+For Airflow, an administrator can also make a role on the page (section 5.1). The steps here are for a role in git.
+
+1. Add a line to the app's `sso-roles.jsonc`, in the right place: **lowest first**, because someone with several roles gets the last one they hold (in Airflow the order does not matter). `//` comments and trailing commas are allowed.
    ```
    { "name": "airflow.op", "title": "Manage connections and runs", "app_role": "Op" },
    ```
    - `name`: `<app>.<something>`. Do not rename a role that people hold: to Keto the new name is a new role.
-   - `app_role`: what the app receives. Nobody checks yet that the app knows this name (that comes with the reconciler), so look it up there.
+   - `app_role`: what the app receives. For Airflow and Grafana the Roles page shows the role as `pending` while the app has no role of that name, and it gives nothing until then. For metrics and logs nobody checks it, so look it up there.
    - `"viewer": true` also puts it into the bundle `viewer`, for everybody who has that.
    - `admins` gets every new role by itself.
-2. Teach the app the name, if it does not know it yet: Airflow `AUTH_ROLES_MAPPING` in `helmrelease.yaml`; metrics and logs `public-sso.yaml` and `vmauth.yaml` (`sso-vmauth-rules.md`). Grafana knows only Viewer, Editor and Admin.
+2. Teach the app the name, if it does not know it yet: metrics and logs `public-sso.yaml` and `vmauth.yaml` (`sso-vmauth-rules.md`). Grafana knows only Viewer, Editor and Admin. Airflow needs nothing, as long as the role exists there.
 3. Commit, let Flux apply. `scripts/17-sso-users.sh roles` must list it. If it does not, `sso-ui` refused the files and the old version keeps running: `kubectl -n ory logs -l app=sso-ui` says why.
 4. Give it to somebody and test: one thing they should see works, one thing they should not see is refused.
+
+### 5.1 A custom role for Airflow
+
+Only administrators make these; `iam.viewer` sees them. The definition is kept in our Postgres, and `iam-reconciler` copies it to Airflow.
+
+1. On `https://auth.sanskararora.in/roles`, choose **New Airflow role, starting as** Viewer, User or Op. Give it a name and tick what it may do. It is called `airflow.<name>` on our pages and in Airflow. The bundle `admins` gets it by itself, `viewer` does not.
+2. To open only some DAGs: take read, edit and delete away from `DAGs`, and tick them at the line `DAG:<name>`. The other lines still say what the role may do inside those DAGs. Starting a run needs `edit` at the DAG and `create` at `DAG Runs`.
+3. Give it to somebody on their page. It reaches them at their next sign-in to Airflow or within 15 minutes.
+
+- Connections and variables can hold passwords and keys. Permissions on roles, accounts and passwords are not offered, because they lead to full control.
+- Roles add up: someone who also has `airflow.view` still sees every DAG.
+- A change to a role reaches everybody who has it within a minute, without a new sign-in (Airflow remembers a person's rights for 30 seconds). The page lists them first.
+- A role that somebody or a bundle other than `admins` holds cannot be deleted.
+
+**State `pending`** means the role gives nothing at sign-in, with the reason next to it:
+
+| Reason | Do |
+|---|---|
+| It was changed inside Airflow | Open the role. **Put back** makes Airflow's role as saved here; **Keep** saves Airflow's version here. Keep is refused if the change added a forbidden permission |
+| Airflow has no role with this name | Custom role: **Put back**. Role from git: correct `app_role` |
+| Airflow has not confirmed it yet | Airflow or `iam-reconciler` did not answer since the role was made: `sso-operations.md` |
+
+Roles are checked when `sso-ui` starts, when a role is made, changed, opened or given, and with **Check now**. There is no timer: a change made by hand in Airflow works until the next check, and somebody signed in keeps it until their next pass through the SSO. If Airflow does not answer, roles that passed before keep working, but none can be made or changed. A bundle can be given while one of its roles is pending.
 
 A new app needs a new file, listed in `apps/homelab/kustomization.yaml` (see `sso-connect-an-app.md`).
 
@@ -138,7 +163,7 @@ A new app needs a new file, listed in `apps/homelab/kustomization.yaml` (see `ss
 | VictoriaMetrics | Per label set | vmauth forces a filter per role that the person cannot widen, if it is written as in `sso-vmauth-rules.md` |
 | VictoriaLogs | Per log stream (namespace, pod, container, node) | vmauth forces `extra_stream_filters` per role (`sso-vmauth-rules.md`) |
 | Grafana | Org, then folder and dashboard | One org per audience with data sources that point at vmauth with that audience's filters. Per-data-source permissions and custom roles are Enterprise only. Not set up: one org for everybody (decided 2026-12-28) |
-| Airflow | Per DAG, per action | Custom FAB roles + `access_control` on each DAG |
+| Airflow | Per DAG, per action | Custom roles on the page (section 5.1) |
 | Any gateway-wall app | Path and method | Envoy `authorization` rules |
 | Kubernetes, Postgres | Per service principal, short-lived | Workload IAM phase: Keto + the act-as broker |
 

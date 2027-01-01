@@ -306,7 +306,7 @@ case $cmd in
     held
     known
     if [[ $# -eq 0 ]]; then
-      jq -r '.apps[] | "\(.title)", (.roles[] | "  \(.name)\t\(.title)")' "$TMP/live.json" | awk -F'\t' '{ printf "%-24s %s\n", $1, $2 }'
+      jq -r '.apps[] | "\(.title)", (.roles[] | "  \(.name)\t\(.title)\(if .pending then " (PENDING: \(.pending))" else "" end)")' "$TMP/live.json" | awk -F'\t' '{ printf "%-24s %s\n", $1, $2 }'
       echo "Bundles"
       jq -r 'map(select(.subject_set.namespace == "Bundle")) | group_by(.subject_set.object)[] | "  \(.[0].subject_set.object)\t\(map(.object) | unique | join(", "))"' "$TMP/Role.json" |
         awk -F'\t' '{ printf "%-24s %s\n", $1, $2 }'

@@ -48,6 +48,10 @@ spec:
               value: http://keto-write.ory.svc.cluster.local
             - name: SSO_DB_URL_FILE
               value: /secrets/dbURL
+            - name: RECONCILER_URL
+              value: http://iam-reconciler.ory.svc.cluster.local
+            - name: RECONCILER_KEY_FILE
+              value: /secrets/reconcilerKey
             - name: SSO_ROLES_DIR
               value: /roles
             - name: TOKEN_HOOK_KEY_FILE

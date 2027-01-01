@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Makes the table of the SSO change log in the database sso_ui, and lets sso-ui add and read entries only.
-# Run on sunny once Flux has made the database, and again after a rebuild. Running it again changes nothing.
+# Makes the tables of sso-ui in the database sso_ui: the change log, where sso-ui can add and read entries only,
+# and the custom roles with the last check of every role, which it can change.
+# Run on sunny once Flux has made the database, and again after a rebuild. Running it again keeps what is there.
 #
-# The table belongs to postgres, so sso-ui can never change, delete or backdate an entry. Every row records
+# The change log belongs to postgres, so sso-ui can never change, delete or backdate an entry. Every row records
 # which database role wrote it: sso_ui for the pages, postgres for scripts/17-sso-users.sh.
 set -euo pipefail
 
@@ -39,6 +40,23 @@ create index if not exists change_log_person on public.change_log (person_id, id
 create index if not exists change_log_actor on public.change_log (actor_id, id desc);
 revoke all on public.change_log from public, sso_ui;
 grant select, insert (actor, actor_id, action, person, person_id, detail) on public.change_log to sso_ui;
+create table if not exists public.custom_role (
+  name text primary key check (length(name) <= 64),
+  app text not null,
+  title text not null check (length(title) <= 200),
+  base text not null,
+  permissions jsonb not null check (jsonb_typeof(permissions) = 'array'),
+  changed_at timestamptz not null default now()
+);
+create table if not exists public.role_check (
+  name text primary key,
+  print text not null,
+  ok boolean not null,
+  reason text not null default '',
+  checked_at timestamptz not null default now()
+);
+revoke all on public.custom_role, public.role_check from public, sso_ui;
+grant select, insert, update, delete on public.custom_role, public.role_check to sso_ui;
 commit;
 SQL
 
@@ -51,10 +69,12 @@ select (select r.rolname = 'postgres' from pg_database d join pg_roles r on r.oi
   and not has_column_privilege('sso_ui', 'public.change_log', 'written_by', 'insert')
   and not has_any_column_privilege('sso_ui', 'public.change_log', 'update')
   and not has_table_privilege('sso_ui', 'public.change_log', 'delete, truncate, references, trigger')
+  and has_table_privilege('sso_ui', 'public.custom_role', 'select') and has_table_privilege('sso_ui', 'public.custom_role', 'delete')
+  and has_table_privilege('sso_ui', 'public.role_check', 'update') and has_table_privilege('sso_ui', 'public.role_check', 'insert')
   and not has_schema_privilege('sso_ui', 'public', 'create')
   and not exists (select from pg_roles r where r.rolname = 'sso_ui' and (rolsuper or rolcreaterole or rolcreatedb or rolbypassrls))
   and not exists (select from pg_auth_members m join pg_roles r on r.oid = m.member where r.rolname = 'sso_ui');
 SQL
 )
-[[ $ok == t ]] || die "the table exists, but sso-ui can do more or less with it than it should"
-echo "The change log is ready: sso-ui can add and read entries, nothing else. Entries so far: $(pg -d sso_ui -At <<< 'select count(*) from public.change_log')"
+[[ $ok == t ]] || die "the tables exist, but sso-ui can do more or less with them than it should"
+echo "The tables are ready. Change log entries: $(pg -d sso_ui -At <<< 'select count(*) from public.change_log') (sso-ui can only add and read). Custom roles: $(pg -d sso_ui -At <<< 'select count(*) from public.custom_role')"

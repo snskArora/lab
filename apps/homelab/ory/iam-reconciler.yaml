@@ -1,0 +1,83 @@
+# Reads and makes roles inside the apps, for sso-ui (tools repo, folder iam-reconciler). It holds an Airflow admin
+# password, so it has no route, and the network policy lets only sso-ui in. The image line is rewritten by Flux
+# image automation (automation.yaml). Secret iam-reconciler-secrets comes from scripts/16-ory-secrets.sh, the Airflow
+# account from scripts/23-airflow-reconciler-account.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iam-reconciler
+  namespace: ory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: iam-reconciler
+  template:
+    metadata:
+      labels:
+        app: iam-reconciler
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: iam-reconciler
+          image: ghcr.io/snskarora/tools/iam-reconciler:20270101000000-0000000 # {"$imagepolicy": "flux-system:iam-reconciler"}
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: RECONCILER_KEY_FILE
+              value: /secrets/key
+            - name: AIRFLOW_URL
+              value: http://airflow-api-server.airflow.svc.cluster.local:8080
+            - name: AIRFLOW_USER
+              value: iam-reconciler
+            - name: AIRFLOW_PASSWORD_FILE
+              value: /secrets/airflowPassword
+          volumeMounts:
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: secrets
+          secret:
+            secretName: iam-reconciler-secrets
+            defaultMode: 0444
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: iam-reconciler
+  namespace: ory
+spec:
+  selector:
+    app: iam-reconciler
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

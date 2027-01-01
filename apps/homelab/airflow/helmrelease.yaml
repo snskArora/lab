@@ -129,7 +129,7 @@ spec:
               name: airflow-oidc
               key: client-secret
       # SSO on the public name, password form for local accounts on the LAN name. Accounts are keyed on the
-      # SSO id, roles come from the groups at each sign-in, and the SSO is asked again every 15 minutes.
+      # SSO id, their roles come with each sign-in, and the SSO is asked again every 15 minutes.
       # Written against apache-airflow-providers-fab 3.6.4: test the sign-in after every Airflow upgrade.
       apiServerConfig: |
         import os
@@ -146,7 +146,10 @@ spec:
         from flask_appbuilder.security.decorators import no_cache
         from flask_login import login_user, logout_user
 
+        from sqlalchemy import select
+
         from airflow.api_fastapi.auth.managers.base_auth_manager import COOKIE_NAME_JWT_TOKEN
+        from airflow.models.dag import DagModel
         from airflow.providers.fab.auth_manager.security_manager.override import FabAirflowSecurityManagerOverride
         from airflow.providers.fab.auth_manager.views.auth_oauth import CustomAuthOAuthView
         from airflow.providers.fab.www.views import redirect as redirect_with_token
@@ -156,6 +159,8 @@ spec:
         ISSUER = "https://auth.sanskararora.in"
         HYDRA = "http://hydra-public.ory.svc.cluster.local:4444"
         SSO_SECONDS = 900
+        # Roles made on the SSO pages. They reach Airflow through iam-reconciler.
+        CUSTOM_ROLE_PREFIX = "airflow."
 
 
         def is_sso_name(username):
@@ -240,11 +245,12 @@ spec:
                     "username": claims["sub"],
                     "first_name": (claims.get("name") or claims.get("preferred_username") or "")[:256],
                     "email": claims.get("email") or f"{claims['sub']}@email.notfound",
-                    "role_keys": [claims.get("role") or ""],
+                    "role_keys": claims.get("roles") or [claims.get("role") or ""],
                 }
 
             def auth_user_oauth(self, userinfo, rotate_session_id=True):
-                roles = list(self.get_roles_from_keys(userinfo["role_keys"]))
+                # sso-ui sends only roles it has checked here. They add up.
+                roles = [role for role in map(self.find_role, userinfo["role_keys"]) if role]
                 if not roles or not is_sso_name(userinfo["username"]):
                     return None
                 user = self.find_user(username=userinfo["username"])
@@ -279,10 +285,36 @@ spec:
                 return None if user is None or is_sso_name(user.username) else user
 
 
+            # Airflow's own version only ever adds permissions, but answers as if it had removed them too.
+            def bulk_sync_roles(self, roles):
+                roles = list(roles)
+                super().bulk_sync_roles(roles)
+                for wanted in roles:
+                    if not wanted["role"].startswith(CUSTOM_ROLE_PREFIX):
+                        continue
+                    role = self.find_role(wanted["role"])
+                    for perm in list(role.permissions):
+                        if (perm.action.name, perm.resource.name) not in wanted["perms"]:
+                            self.remove_permission_from_role(role, perm)
+
+            # Airflow knows a single DAG as something to give rights on only once it has a record for it.
+            def get_resource(self, name):
+                found = super().get_resource(name)
+                prefix, _, dag_id = name.partition(":")
+                if found or prefix not in ("DAG", "DAG Run") or not dag_id:
+                    return found
+                if self.session.scalar(select(DagModel.dag_id).where(DagModel.dag_id == dag_id)) is None:
+                    return None
+                found = self.resource_model()
+                found.name = name
+                self.session.add(found)
+                self.session.commit()
+                return found
+
+
         SECURITY_MANAGER_CLASS = SecurityManager
         AUTH_TYPE = AUTH_OAUTH
         AUTH_USER_REGISTRATION = False
-        AUTH_ROLES_MAPPING = {"Viewer": ["Viewer"], "User": ["User"], "Admin": ["Admin"]}
         OAUTH_PROVIDERS = [
             {
                 "name": "sso",

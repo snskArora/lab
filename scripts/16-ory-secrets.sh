@@ -56,6 +56,7 @@ declare -A LIVE=(
   [hydra-cookie]="hydra-secrets secretsCookie" [ui-cookie]="login-ui-secrets cookieSecret"
   [ui-csrf]="login-ui-secrets csrfSecret" [hook-key]="sso-ui-secrets tokenHookKey"
   [lookup-koshpal]="sso-ui-secrets lookupKoshpalKey"
+  [reconciler-key]="iam-reconciler-secrets key" [reconciler-airflow]="iam-reconciler-secrets airflowPassword"
   [github-id]="kratos-secrets oidcProviders" [github-secret]="kratos-secrets oidcProviders"
 )
 for client in "${CLIENTS[@]}"; do LIVE[client-$client]="oidc-$client client-secret"; done
@@ -151,6 +152,8 @@ value ui-cookie      '["login_ui","cookie_secret"]'   32
 value ui-csrf        '["login_ui","csrf_secret"]'     32
 value hook-key       '["sso_ui","token_hook_key"]'   32
 value lookup-koshpal '["sso_ui","lookup_koshpal_key"]' 32
+value reconciler-key '["iam_reconciler","key"]' 32
+value reconciler-airflow '["iam_reconciler","airflow_password"]' 24
 [[ $(wc -c < "$TMP/kratos-cipher") -eq 32 ]] || die ".ory.kratos.secrets.cipher must be exactly 32 characters"
 
 ask github-id     '["github","client_id"]'     "GitHub OAuth App client ID" 0
@@ -182,7 +185,8 @@ apply kratos-secrets dsn="$TMP/dsn-kratos" secretsDefault="$TMP/kratos-default" 
 apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secretsCookie="$TMP/hydra-cookie" tokenHookAuth="$TMP/hook-auth"
 apply keto-secrets dsn="$TMP/dsn-keto"
 apply login-ui-secrets cookieSecret="$TMP/ui-cookie" csrfSecret="$TMP/ui-csrf"
-apply sso-ui-secrets tokenHookKey="$TMP/hook-key" lookupKoshpalKey="$TMP/lookup-koshpal" dbURL="$TMP/dsn-sso_ui"
+apply sso-ui-secrets tokenHookKey="$TMP/hook-key" lookupKoshpalKey="$TMP/lookup-koshpal" dbURL="$TMP/dsn-sso_ui" reconcilerKey="$TMP/reconciler-key"
+apply iam-reconciler-secrets key="$TMP/reconciler-key" airflowPassword="$TMP/reconciler-airflow"
 # koshpal's copy of its lookup key, in its own namespace because a pod cannot read another one's Secrets.
 kubectl create namespace koshpal --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 NS=koshpal apply sso-lookup key="$TMP/lookup-koshpal"
@@ -205,5 +209,6 @@ NS=koshpal apply koshpal-oidc client-id="$TMP/client-id-koshpal" client-secret="
 save '.ory |= ((. // {}) | .issuer = "https://auth.sanskararora.in" | .github.callback = "https://auth.sanskararora.in/self-service/methods/oidc/callback/github")'
 echo "Ory secrets recorded in $FILE (section .ory, mode 600, gitignored)."
 echo "Pods read these at start: after changing a value, restart with"
-echo "    kubectl -n $NS rollout restart deploy/kratos deploy/hydra deploy/login-ui deploy/sso-ui"
+echo "    kubectl -n $NS rollout restart deploy/kratos deploy/hydra deploy/login-ui deploy/sso-ui deploy/iam-reconciler"
+echo "A new Airflow password of iam-reconciler also needs: scripts/23-airflow-reconciler-account.sh"
 echo "A changed OAuth client secret also needs the client re-registered: see runbooks/sso-secrets.md."

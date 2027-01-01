@@ -4,6 +4,7 @@
   "app": "grafana",
   "title": "Grafana",
   "client": "grafana",
+  "check": "grafana",
   "roles": [
     { "name": "grafana.view", "title": "See dashboards and query all metrics and logs", "app_role": "Viewer", "viewer": true },
     { "name": "grafana.edit", "title": "Change dashboards", "app_role": "Editor" },

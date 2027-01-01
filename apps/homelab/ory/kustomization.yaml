@@ -8,6 +8,7 @@ resources:
   - keto.yaml
   - login-ui.yaml
   - sso-ui.yaml
+  - iam-reconciler.yaml
   - automation.yaml
   - clients.yaml
   - routes.yaml

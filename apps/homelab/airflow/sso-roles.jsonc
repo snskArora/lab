@@ -1,9 +1,11 @@
 {
-  // Lowest role first: someone with several gets the last one they hold.
-  // app_role is mapped in AUTH_ROLES_MAPPING in helmrelease.yaml.
+  // app_role is the role's name in Airflow; sso-ui checks that it exists there. Someone with several roles has the
+  // rights of all of them. Custom roles are made on https://auth.sanskararora.in/roles, not here.
   "app": "airflow",
   "title": "Airflow",
   "client": "airflow",
+  "adds_up": true,
+  "check": "airflow",
   "roles": [
     { "name": "airflow.view", "title": "See DAGs and runs", "app_role": "Viewer", "viewer": true },
     { "name": "airflow.trigger", "title": "See and trigger DAGs", "app_role": "User" },

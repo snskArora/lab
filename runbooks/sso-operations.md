@@ -33,9 +33,9 @@ Then:
    unset GITHUB_TOKEN
    git pull
    ```
-   The `sso-ui` image must be pullable: its GHCR package (`tools/sso-ui`) has to be public.
+   The `sso-ui` and `iam-reconciler` images must be pullable: their GHCR packages (`tools/sso-ui`, `tools/iam-reconciler`) have to be public.
 7. `scripts/14-cloudflare.sh preview`. If it shows missing tunnel routes or DNS records, `scripts/14-cloudflare.sh up`.
-8. `scripts/22-sso-change-log.sh`, once `pg-1` runs: makes the table of the change log. Until then `sso-ui` cannot fill the bundles `admins` and `viewer`; it tries again every 10 seconds.
+8. `scripts/22-sso-change-log.sh`, once `pg-1` runs: makes the tables of the change log and of the custom roles. Until then `sso-ui` cannot fill the bundles `admins` and `viewer`; it tries again every 10 seconds. Once Airflow runs, `scripts/23-airflow-reconciler-account.sh`: makes the Airflow account of `iam-reconciler`. Until then every Airflow role is `pending`.
 9. Without the old Postgres data nobody exists any more. Create yourself first, sign in, enrol TOTP, then add the others (`sso-users-and-roles.md`). Everyone gets a new account id and enrols TOTP again:
    ```
    scripts/17-sso-users.sh add <username> --email <email> --roles admins --groups admins --name "<name>" --github-id <id>
@@ -60,7 +60,7 @@ Go on past the second command when it shows no `pg-` pods or volumes, and past t
 
 **Then, with new and empty databases:**
 
-1. Check that the databases exist again: `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -Atc "select datname from pg_database"`. If `kratos`, `hydra`, `keto` or `sso_ui` is missing, delete its object so that Flux creates it anew: `kubectl -n databases delete database pg-kratos` (or `pg-hydra`, `pg-keto`, `pg-sso-ui`), then `flux reconcile kustomization apps`. Then run `scripts/22-sso-change-log.sh`: it makes the table of the change log. The old entries are gone with the data.
+1. Check that the databases exist again: `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -Atc "select datname from pg_database"`. If `kratos`, `hydra`, `keto` or `sso_ui` is missing, delete its object so that Flux creates it anew: `kubectl -n databases delete database pg-kratos` (or `pg-hydra`, `pg-keto`, `pg-sso-ui`), then `flux reconcile kustomization apps`. Then run `scripts/22-sso-change-log.sh`: it makes the tables of the change log and of the custom roles. The old entries and the custom roles are gone with the data. Once Airflow runs on its new database, run `scripts/23-airflow-reconciler-account.sh`.
 2. Create the tables: they are made by a job that runs only on a Helm upgrade, so force one.
    ```
    flux reconcile helmrelease kratos -n ory --force
@@ -76,6 +76,18 @@ Go on past the second command when it shows no `pg-` pods or volumes, and past t
    ```
 4. Register the OAuth clients again: `kubectl -n ory rollout restart deploy/hydra-hydra-maester`, then check its log for errors.
 5. Create the people (step 9 above), then run `scripts/18-sso-test-login.sh`.
+
+## Custom roles and iam-reconciler
+
+`iam-reconciler` (namespace `ory`, no route) is the only program that makes roles in Airflow. It signs in there as the local account `iam-reconciler`, an Airflow Admin that `scripts/23-airflow-reconciler-account.sh` makes. Only `sso-ui` can reach it.
+
+| Seen | Check |
+|---|---|
+| The page says Airflow does not answer | `kubectl -n ory logs deploy/iam-reconciler`. A refused password: `scripts/23-airflow-reconciler-account.sh` sets it again. Otherwise `kubectl -n airflow get pods` |
+| Nobody gets into Airflow with the SSO | `kubectl -n ory logs deploy/sso-ui` names the pending roles. The LAN name still works |
+| Airflow lost its database | Script 23, then **Check now** on the Roles page, then **Put back** on each custom role |
+
+**Going back to the version before custom roles.** An older `sso-ui` does not start with today's role files, and Airflow's sign-in accepts both forms. So first take `check` and `adds_up` out of `apps/homelab/airflow/sso-roles.jsonc` and `apps/homelab/monitoring/grafana/sso-roles.jsonc`, and the two `RECONCILER_` variables out of `apps/homelab/ory/sso-ui.yaml`; push and let Flux apply. People then get only their highest Airflow role from git, and custom roles give nothing. After that the older image can be set as usual. The definitions stay in Postgres.
 
 ## The change log
 

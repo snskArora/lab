@@ -14,6 +14,8 @@ None of the replacements below has been run on this cluster yet. The steps follo
 |---|---|---|---|
 | Token hook key | `.ory.sso_ui.token_hook_key` | The call from Hydra to `sso-ui` that re-checks every token | Nothing visible, if both pods are restarted together |
 | koshpal's lookup key | `.ory.sso_ui.lookup_koshpal_key` | The `sso-ui` lookup that tells koshpal about a person. A copy is Secret `sso-lookup` in namespace `koshpal` | koshpal cannot check people until both sides run with the new key |
+| Reconciler key | `.ory.iam_reconciler.key` | The calls from `sso-ui` to `iam-reconciler`, which can make Airflow roles | Roles cannot be changed until both pods run with the new key; sign-ins go on |
+| Airflow password of `iam-reconciler` | `.ory.iam_reconciler.airflow_password` | A local Airflow Admin account, usable on the LAN name | Roles cannot be changed until script 23 has run and the pod is restarted |
 | OAuth client secret | `.ory.clients.<client id>.client_secret` | One app's login against Hydra | People sign in again on that app |
 | GitHub client secret | `.ory.github.client_secret` | "Sign in with GitHub", reading a person's verified email addresses (`user:email`) | Nothing visible |
 | Database passwords | `.postgres.users.kratos`, `.postgres.users.hydra`, `.postgres.users.keto`, `.postgres.users.sso_ui` | The four databases | A short interruption while the pods restart |
@@ -45,6 +47,21 @@ scripts/16-ory-secrets.sh
 kubectl -n ory rollout restart deploy/sso-ui
 kubectl -n koshpal rollout restart deploy
 ```
+
+### Reconciler key, and its Airflow password
+
+To replace only one of them, leave the other out of the `del(...)`.
+
+```
+( umask 077; jq 'del(.ory.iam_reconciler.key, .ory.iam_reconciler.airflow_password)' passwords.json > passwords.json.tmp && mv passwords.json.tmp passwords.json )
+scripts/16-ory-secrets.sh
+scripts/23-airflow-reconciler-account.sh
+kubectl -n ory rollout restart deploy/iam-reconciler deploy/sso-ui
+kubectl -n ory rollout status deploy/iam-reconciler
+kubectl -n ory rollout status deploy/sso-ui
+```
+
+Then press **Check now** on the Roles page.
 
 ### OAuth client secret
 

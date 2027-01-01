@@ -1,6 +1,6 @@
-# Automatic deploys of sso-ui, same pattern as exposed_sites/automation. CI in the tools repo pushes
-# ghcr.io/snskarora/tools/sso-ui:<commit time, UTC yyyymmddHHMMSS>-<short sha>; the newest timestamp wins and is
-# written to sso-ui.yaml as tag@digest. No Receiver: Flux polls every 5 minutes.
+# Automatic deploys of sso-ui and iam-reconciler, same pattern as exposed_sites/automation. CI in the tools repo pushes
+# ghcr.io/snskarora/tools/<name>:<commit time, UTC yyyymmddHHMMSS>-<short sha>; the newest timestamp wins and is
+# written to <name>.yaml as tag@digest. No Receiver: Flux polls every 5 minutes.
 apiVersion: image.toolkit.fluxcd.io/v1
 kind: ImageRepository
 metadata:
@@ -18,6 +18,31 @@ metadata:
 spec:
   imageRepositoryRef:
     name: sso-ui
+  filterTags:
+    pattern: '^(?P<ts>[0-9]{14})-[a-f0-9]{7}$'
+    extract: '$ts'
+  policy:
+    numerical:
+      order: asc
+  digestReflectionPolicy: IfNotPresent
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImageRepository
+metadata:
+  name: iam-reconciler
+  namespace: flux-system
+spec:
+  image: ghcr.io/snskarora/tools/iam-reconciler
+  interval: 5m
+---
+apiVersion: image.toolkit.fluxcd.io/v1
+kind: ImagePolicy
+metadata:
+  name: iam-reconciler
+  namespace: flux-system
+spec:
+  imageRepositoryRef:
+    name: iam-reconciler
   filterTags:
     pattern: '^(?P<ts>[0-9]{14})-[a-f0-9]{7}$'
     extract: '$ts'
