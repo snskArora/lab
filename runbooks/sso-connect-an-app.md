@@ -1,6 +1,6 @@
 # Connecting an app or tool to the SSO
 
-Status on 2027-01-01 (roles written, not live yet): pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B: live for Grafana, written for Airflow. Pattern C is a draft until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
+Status on 2027-01-01: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B: live for Grafana and Airflow. Pattern C is a draft until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 ## 1. Pick the pattern
 

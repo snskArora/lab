@@ -45,7 +45,8 @@ spec:
       - hostssl kratos kratos 10.1.0.0/16 scram-sha-256
       - hostssl hydra hydra 10.1.0.0/16 scram-sha-256
       - hostssl keto keto 10.1.0.0/16 scram-sha-256
-      - host kratos,hydra,keto all all reject
+      - hostssl sso_ui sso_ui 10.1.0.0/16 scram-sha-256
+      - host kratos,hydra,keto,sso_ui all all reject
     # Synchronous while the replica is up; keeps accepting writes when it is down.
     synchronous:
       method: any
@@ -85,6 +86,11 @@ spec:
         login: true
         passwordSecret:
           name: pg-keto
+      - name: sso_ui
+        ensure: present
+        login: true
+        passwordSecret:
+          name: pg-sso-ui
       - name: koshpal
         ensure: present
         login: true
@@ -174,3 +180,16 @@ spec:
     name: pg
   name: keto
   owner: keto
+---
+# The change log of sso-ui. Owned by postgres, so that sso-ui cannot drop or rewrite the log: an owner
+# could, whoever owns the table. scripts/22-sso-change-log.sh makes the table and grants.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: pg-sso-ui
+  namespace: databases
+spec:
+  cluster:
+    name: pg
+  name: sso_ui
+  owner: postgres

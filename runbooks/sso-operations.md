@@ -18,7 +18,7 @@ While the automation is suspended no new image is deployed, also not a good one.
 
 The SSO needs these Secrets before Flux applies the repo, in this order:
 
-1. `scripts/07-postgres-secrets.sh`: the `kratos`, `hydra` and `keto` database roles.
+1. `scripts/07-postgres-secrets.sh`: the `kratos`, `hydra`, `keto` and `sso_ui` database roles.
 2. `scripts/08-cloudflare-dns-token.sh`: cert-manager needs it for the `*.sanskararora.in` certificate of the public Gateway.
 3. `scripts/13-site-secrets.sh`: the git write key that Flux image automation uses, also for `sso-ui`.
 4. `scripts/14-cloudflare.sh tunnel-secret`: the tunnel's run token for cloudflared.
@@ -35,12 +35,13 @@ Then:
    ```
    The `sso-ui` image must be pullable: its GHCR package (`tools/sso-ui`) has to be public.
 7. `scripts/14-cloudflare.sh preview`. If it shows missing tunnel routes or DNS records, `scripts/14-cloudflare.sh up`.
-8. Without the old Postgres data nobody exists any more. Create yourself first, sign in, enrol TOTP, then add the others (`sso-users-and-roles.md`). Everyone gets a new account id and enrols TOTP again:
+8. `scripts/22-sso-change-log.sh`, once `pg-1` runs: makes the table of the change log. Until then `sso-ui` cannot fill the bundles `admins` and `viewer`; it tries again every 10 seconds.
+9. Without the old Postgres data nobody exists any more. Create yourself first, sign in, enrol TOTP, then add the others (`sso-users-and-roles.md`). Everyone gets a new account id and enrols TOTP again:
    ```
    scripts/17-sso-users.sh add <username> --email <email> --roles admins --groups admins --name "<name>" --github-id <id>
    ```
-9. `scripts/18-sso-test-login.sh` shows a complete sign-in.
-10. On msi: `scripts/19-kubelet-authorization.sh --apply`. A fresh MicroK8s lets anyone with a cluster login use the kubelet, which includes running commands in the Postgres pod.
+10. `scripts/18-sso-test-login.sh` shows a complete sign-in.
+11. On msi: `scripts/19-kubelet-authorization.sh --apply`. A fresh MicroK8s lets anyone with a cluster login use the kubelet, which includes running commands in the Postgres pod.
 
 ## After losing only the Postgres data
 
@@ -59,7 +60,7 @@ Go on past the second command when it shows no `pg-` pods or volumes, and past t
 
 **Then, with new and empty databases:**
 
-1. Check that the databases exist again: `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -Atc "select datname from pg_database"`. If `kratos`, `hydra` or `keto` is missing, delete its object so that Flux creates it anew: `kubectl -n databases delete database pg-kratos` (or `pg-hydra`, `pg-keto`), then `flux reconcile kustomization apps`.
+1. Check that the databases exist again: `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -Atc "select datname from pg_database"`. If `kratos`, `hydra`, `keto` or `sso_ui` is missing, delete its object so that Flux creates it anew: `kubectl -n databases delete database pg-kratos` (or `pg-hydra`, `pg-keto`, `pg-sso-ui`), then `flux reconcile kustomization apps`. Then run `scripts/22-sso-change-log.sh`: it makes the table of the change log. The old entries are gone with the data.
 2. Create the tables: they are made by a job that runs only on a Helm upgrade, so force one.
    ```
    flux reconcile helmrelease kratos -n ory --force
@@ -74,7 +75,19 @@ Go on past the second command when it shows no `pg-` pods or volumes, and past t
    kubectl -n ory rollout status deploy/keto
    ```
 4. Register the OAuth clients again: `kubectl -n ory rollout restart deploy/hydra-hydra-maester`, then check its log for errors.
-5. Create the people (step 8 above), then run `scripts/18-sso-test-login.sh`.
+5. Create the people (step 9 above), then run `scripts/18-sso-test-login.sh`.
+
+## The change log
+
+Table `change_log` in the database `sso_ui`, shown at `https://auth.sanskararora.in/log`. It is kept forever and holds usernames and account ids, never email addresses. `sso-ui` can add and read entries, nothing else: `scripts/22-sso-change-log.sh` sets that up and checks it each time it runs. Whoever has cluster access can still change the table as `postgres`.
+
+If Postgres does not answer, giving access on the pages is refused. Taking it away works, and the entry goes to the pod's own log as `change is NOT in the change log`: `kubectl -n ory logs deploy/sso-ui`. The user script makes its change and prints a warning.
+
+To read it without the page:
+
+```
+kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -d sso_ui -c "select at, written_by, actor, action, person, detail from change_log order by id desc limit 50"
+```
 
 ## After losing `passwords.json`
 
@@ -107,7 +120,7 @@ flux reconcile helmrelease <name> -n ory --force
 
 ## Who may connect to the SSO databases
 
-`pg_hba` in `apps/homelab/postgres/cluster.yaml`: only the role `kratos` into the database `kratos`, only `hydra` into `hydra`, only `keto` into `keto`, only from pods and only with TLS. `psql` from the LAN is refused for these three, also as `postgres`; use `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -d kratos`. The other databases are unchanged.
+`pg_hba` in `apps/homelab/postgres/cluster.yaml`: only the role `kratos` into the database `kratos`, only `hydra` into `hydra`, only `keto` into `keto`, only `sso_ui` into `sso_ui`, only from pods and only with TLS. `psql` from the LAN is refused for these four, also as `postgres`; use `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -d kratos`. The other databases are unchanged.
 
 ## HTTPS only
 

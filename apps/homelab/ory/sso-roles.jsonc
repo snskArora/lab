@@ -1,6 +1,6 @@
 {
   // sso-ui checks these itself, so they have no client and no app_role.
-  // iam.viewer and iam.role.assign take effect with the management page.
+  // iam.role.assign gives nothing yet: only admins can change people and roles.
   "app": "iam",
   "title": "Single sign-on",
   "roles": [

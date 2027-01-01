@@ -46,6 +46,8 @@ spec:
               value: http://keto-read.ory.svc.cluster.local
             - name: KETO_WRITE_URL
               value: http://keto-write.ory.svc.cluster.local
+            - name: SSO_DB_URL_FILE
+              value: /secrets/dbURL
             - name: SSO_ROLES_DIR
               value: /roles
             - name: TOKEN_HOOK_KEY_FILE

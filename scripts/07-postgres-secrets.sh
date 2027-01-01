@@ -5,7 +5,7 @@
 # passwords.json (repo root, gitignored) is the record. For each user: a password already in the file is
 # reused, one that only exists in the cluster is copied into the file, anything missing is generated.
 # The file's values are then applied to the cluster, so editing a password in the file and re-running
-# rotates it (CNPG picks up the change through the cnpg.io/reload label). The kratos, hydra and keto
+# rotates it (CNPG picks up the change through the cnpg.io/reload label). The kratos, hydra, keto and sso_ui
 # passwords are also inside their connection strings: after changing one, see runbooks/sso-secrets.md.
 set -euo pipefail
 
@@ -37,7 +37,7 @@ save() {
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # user -> Kubernetes secret name (pg-superuser is CNPG's superuserSecret)
-for pair in postgres:pg-superuser grafana:pg-grafana airflow:pg-airflow kratos:pg-kratos hydra:pg-hydra keto:pg-keto koshpal:pg-koshpal; do
+for pair in postgres:pg-superuser grafana:pg-grafana airflow:pg-airflow kratos:pg-kratos hydra:pg-hydra keto:pg-keto sso_ui:pg-sso-ui koshpal:pg-koshpal; do
   user=${pair%%:*}
   secret=${pair#*:}
 
@@ -69,5 +69,5 @@ done
 
 save '.postgres.host = "postgres.sunny" | .postgres.ip = "10.10.10.3" | .postgres.port = 5432'
 echo "Passwords recorded in $FILE (mode 600, gitignored)."
-echo "If the kratos, hydra or keto password changed: run scripts/16-ory-secrets.sh, then"
-echo "    kubectl -n ory rollout restart deploy/kratos deploy/hydra deploy/keto"
+echo "If the kratos, hydra, keto or sso_ui password changed: run scripts/16-ory-secrets.sh, then"
+echo "    kubectl -n ory rollout restart deploy/kratos deploy/hydra deploy/keto deploy/sso-ui"

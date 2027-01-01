@@ -131,12 +131,14 @@ ask() {
   fi
 }
 
-for user in kratos hydra keto; do
+for user in kratos hydra keto sso_ui; do
   jq -r --arg u "$user" '.postgres.users[$u] // empty' "$FILE" | tr -d '\n' > "$TMP/pg-$user"
   [[ -s $TMP/pg-$user ]] || die "no Postgres password for $user in $FILE; run scripts/07-postgres-secrets.sh first"
+  pool='&max_conns=10&max_idle_conns=4'
+  [[ $user != sso_ui ]] || pool='&connect_timeout=3' # sso-ui sets its own pool
   # The passwords are hex (script 07), so they need no URL escaping.
   grep -Eq '^[A-Za-z0-9]+$' "$TMP/pg-$user" || die "Postgres password for $user has characters that would need URL escaping"
-  { printf 'postgres://%s:' "$user"; cat "$TMP/pg-$user"; printf '@%s:5432/%s?sslmode=require&max_conns=10&max_idle_conns=4' "$PG_HOST" "$user"; } > "$TMP/dsn-$user"
+  { printf 'postgres://%s:' "$user"; cat "$TMP/pg-$user"; printf '@%s:5432/%s?sslmode=require%s' "$PG_HOST" "$user" "$pool"; } > "$TMP/dsn-$user"
 done
 
 # xchacha20-poly1305 needs exactly 32 characters: 16 random bytes as hex.
@@ -180,7 +182,7 @@ apply kratos-secrets dsn="$TMP/dsn-kratos" secretsDefault="$TMP/kratos-default" 
 apply hydra-secrets dsn="$TMP/dsn-hydra" secretsSystem="$TMP/hydra-system" secretsCookie="$TMP/hydra-cookie" tokenHookAuth="$TMP/hook-auth"
 apply keto-secrets dsn="$TMP/dsn-keto"
 apply login-ui-secrets cookieSecret="$TMP/ui-cookie" csrfSecret="$TMP/ui-csrf"
-apply sso-ui-secrets tokenHookKey="$TMP/hook-key" lookupKoshpalKey="$TMP/lookup-koshpal"
+apply sso-ui-secrets tokenHookKey="$TMP/hook-key" lookupKoshpalKey="$TMP/lookup-koshpal" dbURL="$TMP/dsn-sso_ui"
 # koshpal's copy of its lookup key, in its own namespace because a pod cannot read another one's Secrets.
 kubectl create namespace koshpal --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 NS=koshpal apply sso-lookup key="$TMP/lookup-koshpal"

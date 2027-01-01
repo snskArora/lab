@@ -152,6 +152,26 @@ known() {
 check_names() {
   [[ -z $1 || $1 =~ $NAMES_RE ]] || die "not a valid role list: '$1' (names separated by single commas)"
 }
+# log_change <action> <username> <person id> [detail]: the change log of https://auth.sanskararora.in/log.
+# Comes after the change, and never stops it: the script is also the way in when Postgres is down.
+log_change() {
+  local pod
+  pod=$(kubectl -n databases --request-timeout=10s get pod -l cnpg.io/cluster=pg,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name}' 2>/dev/null) || pod=""
+  if [[ -z $pod ]] || ! timeout 15 kubectl -n databases exec -i "$pod" -c postgres -- psql -U postgres -d sso_ui -X -q -v ON_ERROR_STOP=1 \
+      -v actor="${USER:-script}" -v action="$1" -v person="$2" -v id="$3" -v detail="${4:-}" > /dev/null 2> "$TMP/log.err" <<'SQL'
+insert into public.change_log (actor, action, person, person_id, detail) values (:'actor', :'action', :'person', :'id', :'detail');
+SQL
+  then
+    echo "WARNING: the change was made, but it is NOT in the change log: $(head -c 300 "$TMP/log.err" 2>/dev/null | tr '\n' ' ')" >&2
+  fi
+}
+# log_roles <username> <given> <taken>: one entry for each
+log_roles() {
+  local name
+  for name in ${2//,/ }; do log_change role.give "$1" "$ID" "$name"; done
+  for name in ${3//,/ }; do log_change role.take "$1" "$ID" "$name"; done
+}
+
 # check_roles <list>: every name is a live role or an existing bundle. Needs held and known first.
 check_roles() {
   local bad
@@ -268,7 +288,9 @@ case $cmd in
       + (if $gh != "" then { credentials: { oidc: { config: { providers: [{ provider: "github", subject: $gh }] } } } } else {} end)' > "$TMP/new.json"
     call POST "$KRATOS/admin/identities" "$TMP/new.json" > "$TMP/created.json"
     ID=$(jq -r .id "$TMP/created.json")
+    log_change person.create "$username" "$ID" "${groups:+koshpal groups: $groups}"
     change_roles "$ID" "$roles" ""
+    log_roles "$username" "$roles" ""
     held
     call GET "$KRATOS/admin/identities/$ID" | describe
     echo
@@ -305,7 +327,9 @@ case $cmd in
     missing=$(jq -nr --arg r "$remove" --arg h "$(held_by "$ID")" '($r | split(",") | map(select(. != ""))) - ($h | split(",")) | join(", ")')
     [[ -z $missing ]] || die "$username was not given: $missing. Nothing was changed"
     if [[ -n $add || -n $remove ]]; then
+      new=$(jq -nr --arg a "$add" --arg h "$(held_by "$ID")" '($a | split(",") | map(select(. != "")) | unique) - ($h | split(",")) | join(",")')
       change_roles "$ID" "$add" "$remove"
+      log_roles "$username" "$new" "$remove"
       held
       echo "Metrics and logs follow within 5 minutes. Grafana locks out a person without any of its roles just as fast,"
       echo "but a changed role arrives at their next sign-in; to force that now: scripts/17-sso-users.sh signout $username"
@@ -339,6 +363,7 @@ case $cmd in
       ((.metadata_public.groups // []) + ($a | split(",")) - ($r | split(",")) | map(select(. != "")) | unique) as $g
       | [{ op: "add", path: "/metadata_public", value: ((.metadata_public // {}) + { groups: $g }) }]' "$TMP/one.json" > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" | jq -r '"groups: \((.metadata_public.groups // []) | join(", "))"'
+    log_change group.change "$username" "$ID" "${add:++$add}${remove:+ -$remove}"
     echo "Only koshpal uses groups. For every other app: scripts/17-sso-users.sh roles $username"
     ;;
 
@@ -348,6 +373,7 @@ case $cmd in
     [[ -t 1 ]] || die "refusing to write a login link to a file or pipe; run this in a terminal"
     jq -n --arg id "$ID" '{ identity_id: $id, expires_in: "1h" }' > "$TMP/link.json"
     call POST "$KRATOS/admin/recovery/link" "$TMP/link.json" > "$TMP/linkout.json"
+    log_change person.password_link "$1" "$ID"
     echo "One-time link for $1, valid until $(jq -r .expires_at "$TMP/linkout.json"). Whoever opens it first can set the password:"
     echo
     jq -r .recovery_link "$TMP/linkout.json"
@@ -361,7 +387,9 @@ case $cmd in
     read -rp "Delete the TOTP of $1? Have you verified it is really them, over another channel? [y/N] " ok
     [[ $ok == y || $ok == Y ]] || die "nothing changed"
     call_lenient DELETE "$KRATOS/admin/identities/$ID/credentials/totp" || die "the TOTP was not deleted; nothing else was changed"
-    revoke_everything || die "the TOTP is deleted, but $NOT_REVOKED"
+    failed=0; revoke_everything || failed=1
+    log_change person.totp_reset "$1" "$ID"
+    [[ $failed == 0 ]] || die "the TOTP is deleted, but $NOT_REVOKED"
     echo "TOTP deleted and sessions ended. Until they enrol a new one, nothing opens for them."
     ;;
 
@@ -371,11 +399,14 @@ case $cmd in
       all_identities
       failed=0
       for ID in $(jq -r '.[].id' "$TMP/all.json"); do revoke_everything || failed=1; done
+      log_change person.signout everybody ""
       [[ $failed == 0 ]] || die "$NOT_REVOKED"
       echo "Everyone is signed out: sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes, Airflow within 15."
     else
       id_of "$1"
-      revoke_everything || die "$NOT_REVOKED"
+      failed=0; revoke_everything || failed=1
+      log_change person.signout "$1" "$ID"
+      [[ $failed == 0 ]] || die "$NOT_REVOKED"
       echo "$1 is signed out everywhere: sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes, Airflow within 15."
     fi
     ;;
@@ -385,7 +416,9 @@ case $cmd in
     id_of "$1"
     echo '[{ "op": "replace", "path": "/state", "value": "inactive" }]' > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" >/dev/null
-    revoke_everything || die "$1 is inactive, but $NOT_REVOKED"
+    failed=0; revoke_everything || failed=1
+    log_change person.disable "$1" "$ID"
+    [[ $failed == 0 ]] || die "$1 is inactive, but $NOT_REVOKED"
     echo "$1 is inactive; sessions ended and tokens revoked. Metrics, logs and Grafana follow within 5 minutes, Airflow within 15."
     echo "A local account in Grafana or Airflow is not affected."
     ;;
@@ -395,6 +428,7 @@ case $cmd in
     id_of "$1"
     echo '[{ "op": "replace", "path": "/state", "value": "active" }]' > "$TMP/patch.json"
     call PATCH "$KRATOS/admin/identities/$ID" "$TMP/patch.json" >/dev/null
+    log_change person.enable "$1" "$ID"
     echo "$1 is active."
     ;;
 
@@ -407,6 +441,7 @@ case $cmd in
     held
     change_roles "$ID" "" "$(held_by "$ID")"
     call DELETE "$KRATOS/admin/identities/$ID" >/dev/null
+    log_change person.delete "$1" "$ID" "had: $(held_by "$ID")"
     echo "$1 deleted."
     ;;
 

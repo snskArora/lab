@@ -1,6 +1,6 @@
 # SSO users and roles
 
-Status on 2027-01-01: roles from Keto are written and tested on the workstation, not live yet; until the switch, apps follow groups. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
+Status on 2027-01-01: roles from Keto are live for Grafana, Airflow, metrics and logs. The pages for people and roles are built and not yet used on the cluster. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 This repo is public: never write a real email address, username list or GitHub id into this file or any tracked file.
 
@@ -21,7 +21,7 @@ Which roles exist is decided in git, in one file per app:
 | Airflow | `apps/homelab/airflow/sso-roles.jsonc` | `airflow.view` -> Viewer, `airflow.trigger` -> User, `airflow.admin` -> Admin |
 | Metrics | `apps/homelab/monitoring/sso-roles-metrics.jsonc` | `metrics.read` |
 | Logs | `apps/homelab/monitoring/sso-roles-logs.jsonc` | `logs.read` |
-| The SSO itself | `apps/homelab/ory/sso-roles.jsonc` | `iam.viewer` (sees the Ory side: people, roles, service accounts), `iam.new_user.invite`, `iam.role.assign`. The first and last do nothing until the management page exists |
+| The SSO itself | `apps/homelab/ory/sso-roles.jsonc` | `iam.viewer` (sees the Ory side: people, roles, service accounts), `iam.new_user.invite`, `iam.role.assign`. `iam.viewer` opens the pages in section 2. `iam.role.assign` gives nothing yet |
 
 Every Grafana role can query **all** metrics and logs, because open-source Grafana cannot limit data sources inside an org. Logs can hold sensitive details.
 
@@ -35,7 +35,25 @@ Every Grafana role can query **all** metrics and logs, because open-source Grafa
 
 ## 2. Tooling
 
-`scripts/17-sso-users.sh` talks to the Kratos and Hydra admin APIs through a `kubectl port-forward` on a random loopback address that lives only while the script runs, because those APIs have no route on any Gateway.
+### The pages
+
+Sign in at `https://auth.sanskararora.in` and open **People and roles**. Looking needs the role `iam.viewer` (in `viewer` and `admins`); changing anything needs the bundle `admins`. Both need a code and a sign-in from the last 15 minutes.
+
+| Page | Shows | `admins` can |
+|---|---|---|
+| People | Everyone: state, two-step verification, what they were given. A name opens that person | Give and take roles and bundles, sign out everywhere, disable, enable |
+| Roles | Every role per app, the bundles it is in, who has it | |
+| Bundles | Every bundle and its roles | Create, change and delete bundles. `admins` and `viewer` are locked, they follow the role files. A bundle somebody has cannot be deleted |
+| Change log | Who changed what and when, newest first, for everybody or one person | Nobody can change or delete entries here |
+
+- The last administrator who can sign in cannot be removed, disabled or renamed there. One who is disabled or has no two-step verification does not count as another.
+- Giving `admins`, disabling somebody and deleting a bundle ask once more.
+- If the change log cannot be written, nothing is given; taking away still works (`sso-operations.md`, "The change log").
+- Only the script can delete people, reset a TOTP, make a password link or change koshpal's groups.
+
+### The script
+
+`scripts/17-sso-users.sh` talks to the Kratos and Hydra admin APIs through a `kubectl port-forward` on a random loopback address that lives only while the script runs, because those APIs have no route on any Gateway. Its changes appear in the change log too, marked "with the script" and with the name of your user on this machine. It does not protect the last administrator.
 
 | Subcommand | Does |
 |---|---|
@@ -61,9 +79,9 @@ A GitHub account can be linked by you at creation (`--github-id`), or later by t
 2. Create a link and send it over a channel you trust. It is shown once, works for 24 hours and makes one account. Opening it changes nothing, so a chat preview does not use it up. Cancel it on the same page if it went to the wrong place.
 3. The person chooses a username and email, sets a password and sets up an authenticator app. If they stop halfway, the same link lets them continue until the authenticator app is set up. Then it is spent.
 4. They verify their email by linking GitHub in the settings and choosing one of its verified addresses. Until then, apps that ask for an email stay closed.
-5. `scripts/17-sso-users.sh list --no-roles` shows them. Give them roles: `scripts/17-sso-users.sh roles <username> --add <r1,r2>`.
+5. Open them on the **People** page and give them roles. With the script: `scripts/17-sso-users.sh list --no-roles`, then `scripts/17-sso-users.sh roles <username> --add <r1,r2>`.
 
-People can change their username, which removes all their roles and groups, and their email, which unlinks GitHub and has to be verified again. Do not rename the only member of `admins`: the script can give it back, the pages cannot.
+People can change their username, which removes all their roles and groups, and their email, which unlinks GitHub and has to be verified again. The only administrator cannot rename themselves.
 
 ### By script (you do the work)
 
@@ -93,7 +111,7 @@ With no SMTP yet there is no self-service recovery. When SMTP arrives with alert
 
 | Change | How | Takes effect |
 |---|---|---|
-| Give or take a role or bundle | `roles <user> --add/--remove` | `metrics.` and `logs.`: within 5 minutes, at the next token refresh. Grafana: someone left without any of its roles is out within 5 minutes; a changed role (for example Admin to Viewer) arrives only at their next sign-in, so run `signout <user>` as well. Airflow: both within 15 minutes |
+| Give or take a role or bundle | The person's page, or `roles <user> --add/--remove` | `metrics.` and `logs.`: within 5 minutes, at the next token refresh. Grafana: someone left without any of its roles is out within 5 minutes; a changed role (for example Admin to Viewer) arrives only at their next sign-in, so sign them out as well (their page, or `signout <user>`). Airflow: both within 15 minutes |
 | Add, change or remove a role | Edit the app's role file, commit, let Flux apply (section 5) | `sso-ui` restarts by itself and updates `admins` and `viewer`. A removed role counts for nobody from then on |
 | Give one person something nobody else has | Make a role for it. Do not write rules on a single user id; they are invisible later |  |
 
@@ -148,6 +166,7 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 - "Set up two-step verification": the account has no TOTP yet, or it was removed on the settings page. Enrol it on the settings page; the app opens afterwards.
 - "An email containing a recovery link has been sent" on the recovery page: no email is ever sent, there is no mail server. The person has to ask you for a `password-link <user>`.
 - "No access to <app>": the account holds no role in that app. `roles <user> --add <role>`.
+- "Nothing was changed" on the people and roles pages: the change log cannot be written. `kubectl -n databases get pods`, and `kubectl -n ory logs deploy/sso-ui` for the reason.
 - "Something went wrong" at every app, and "Your roles cannot be read right now" on the start page: Keto does not answer. `kubectl -n ory get pods` and `kubectl -n ory logs deploy/keto`.
 
 - Grafana shows its own login page with an error, or Airflow "Sign-in failed", after an SSO sign-in: most often a Grafana account with the same username or email already exists and is not tied to this SSO account (accounts are never matched by name or email, or somebody could take one over). Rename or delete the old one as the local admin on the LAN. The password form on that page does not work on the public name.
@@ -158,7 +177,7 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 - Keep at least two ways for yourself to log in (GitHub and password), each with TOTP.
 - The break-glass admins in Grafana and Airflow are not SSO users. Their passwords live in `passwords.json`. They work only on the LAN: `https://grafana.lab.sanskararora.in` and `https://airflow.lab.sanskararora.in`.
 - Cluster access (kubectl on the workstation) is above all of this: whoever has it can call the admin APIs. That is why the user script needs no SSO login, and why the workstation is part of the trust boundary.
-- Review `list` now and then: people with no TOTP enrolled, people with `admins`.
+- Review the People page and the change log now and then: people with no TOTP enrolled, people with `admins`.
 - After any suspicion that a session cookie or token leaked: `signout --all`. Everyone signs in again. That ends sessions only: whoever held a session less than 15 minutes old could also have set a new password, TOTP or GitHub link. So check the person afterwards as in section 11.
 - Secrets and how to replace them: `sso-secrets.md`.
 
