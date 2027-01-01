@@ -1,6 +1,6 @@
 # SSO users and roles
 
-Status on 2027-01-01: roles from Keto are live for Grafana, Airflow, metrics and logs. The pages for people and roles are built and not yet used on the cluster. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
+Status on 2027-01-01: roles from Keto are live for Grafana, Airflow, metrics and logs. So are the pages for people, roles, bundles and the change log. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 This repo is public: never write a real email address, username list or GitHub id into this file or any tracked file.
 
