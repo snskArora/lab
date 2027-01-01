@@ -1,6 +1,8 @@
 # OAuth clients, registered in Hydra by hydra-maester. Each client's Secret (oidc-<client id>, keys
 # client-id and client-secret) is created first by scripts/16-ory-secrets.sh; maester adopts it.
-# metadata.allowed_groups is the consent gate's list (sso-ui): nobody else gets tokens for the app.
+# metadata is for the consent gate (sso-ui), which gives nobody else tokens for the app. "access: roles":
+# only people with a role in the app's sso-roles file, and the token carries that role. Otherwise
+# allowed_groups lists the groups (only koshpal).
 # The ReferenceGrant lets the app's SecurityPolicy in another namespace read just its own Secret.
 apiVersion: hydra.ory.sh/v1alpha1
 kind: OAuth2Client
@@ -19,7 +21,7 @@ spec:
   postLogoutRedirectUris:
     - https://metrics.sanskararora.in/
   metadata:
-    allowed_groups: [metrics, admins]
+    access: roles
 ---
 apiVersion: hydra.ory.sh/v1alpha1
 kind: OAuth2Client
@@ -38,7 +40,7 @@ spec:
   postLogoutRedirectUris:
     - https://logs.sanskararora.in/
   metadata:
-    allowed_groups: [logs, admins]
+    access: roles
 ---
 # Grafana signs people in itself, so it needs no ReferenceGrant: script 16 puts a copy of the secret
 # into its namespace.
@@ -59,7 +61,7 @@ spec:
   postLogoutRedirectUris:
     - https://grafana.sanskararora.in/
   metadata:
-    allowed_groups: [grafana, admins]
+    access: roles
 ---
 # Like Grafana, but without refresh tokens: Airflow sends the browser here again every 15 minutes.
 apiVersion: hydra.ory.sh/v1alpha1
@@ -79,7 +81,7 @@ spec:
   postLogoutRedirectUris:
     - https://airflow.sanskararora.in/
   metadata:
-    allowed_groups: [airflow, admins]
+    access: roles
 ---
 # koshpal checks groups again itself and refreshes every session at least every 5 minutes.
 apiVersion: hydra.ory.sh/v1alpha1

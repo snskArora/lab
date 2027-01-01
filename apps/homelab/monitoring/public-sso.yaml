@@ -1,7 +1,7 @@
 # metrics.sanskararora.in and logs.sanskararora.in on the public Gateway, behind the SSO.
 # Each SecurityPolicy does three things in order: oidc runs the login and keeps the session in
 # encrypted cookies; jwt checks the ID token (signature, issuer, and that it was issued for this
-# app); authorization lets in only the listed groups. The oidc step alone checks nothing.
+# app); authorization lets in only the listed roles. The oidc step alone checks nothing.
 # Only read paths are routed: writes, deletes and admin endpoints stay in-cluster.
 # Both routes go to vmauth (vmauth.yaml), which checks the token a second time and holds the
 # fine-grained rules, then to VictoriaMetrics or VictoriaLogs.
@@ -96,7 +96,7 @@ spec:
     cookieConfig:
       sameSite: Lax
     refreshToken: true
-    # vmauth behind the route verifies this token again and applies the per-group rules.
+    # vmauth behind the route verifies this token again and applies the per-role rules.
     forwardIDToken:
       header: Authorization
     defaultRefreshTokenTTL: 24h
@@ -118,15 +118,15 @@ spec:
   authorization:
     defaultAction: Deny
     rules:
-      - name: allowed-groups
+      - name: allowed-roles
         action: Allow
         principal:
           jwt:
             provider: sso
             claims:
-              - name: groups
-                valueType: StringArray
-                values: [metrics, admins]
+              - name: role
+                valueType: String
+                values: [read]
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -203,15 +203,15 @@ spec:
   authorization:
     defaultAction: Deny
     rules:
-      - name: allowed-groups
+      - name: allowed-roles
         action: Allow
         principal:
           jwt:
             provider: sso
             claims:
-              - name: groups
-                valueType: StringArray
-                values: [logs, admins]
+              - name: role
+                valueType: String
+                values: [read]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter

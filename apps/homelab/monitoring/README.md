@@ -13,9 +13,9 @@ Metrics, logs and dashboards for the lab, all in namespace `monitoring` and depl
 
 ## URLs
 
-- Grafana: https://grafana.sanskararora.in, with the SSO (group `admins` -> Admin, `grafana` -> Viewer). On the LAN, for when the internet or the SSO is down: https://grafana.lab.sanskararora.in (user `admin`, password in `passwords.json` under `grafana`). Local passwords do not work on the public name.
-- vmui: https://metrics.sanskararora.in, behind the SSO and vmauth (groups `metrics`, `admins`), read paths only. On the LAN, https://metrics.lab.sanskararora.in still opens vmui and the whole API with no login: that is the way in when the internet or the SSO is down.
-- VictoriaLogs UI: https://logs.lab.sanskararora.in (opens the log explorer at `/select/vmui/`), LAN only, no login, for when the internet or the SSO is down. Public: https://logs.sanskararora.in, behind the SSO (groups `logs`, `admins`). Only the UI and the query API (`/select/...`) are routed, so nothing can be written or deleted through it.
+- Grafana: https://grafana.sanskararora.in, with the SSO (roles: [grafana/sso-roles.jsonc](grafana/sso-roles.jsonc)). On the LAN, for when the internet or the SSO is down: https://grafana.lab.sanskararora.in (user `admin`, password in `passwords.json` under `grafana`). Local passwords do not work on the public name.
+- vmui: https://metrics.sanskararora.in, behind the SSO and vmauth (role `metrics.read`), read paths only. On the LAN, https://metrics.lab.sanskararora.in still opens vmui and the whole API with no login: that is the way in when the internet or the SSO is down.
+- VictoriaLogs UI: https://logs.lab.sanskararora.in (opens the log explorer at `/select/vmui/`), LAN only, no login, for when the internet or the SSO is down. Public: https://logs.sanskararora.in, behind the SSO (role `logs.read`). Only the UI and the query API (`/select/...`) are routed, so nothing can be written or deleted through it.
 
 ## Getting an app scraped
 

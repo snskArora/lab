@@ -18,7 +18,7 @@ While the automation is suspended no new image is deployed, also not a good one.
 
 The SSO needs these Secrets before Flux applies the repo, in this order:
 
-1. `scripts/07-postgres-secrets.sh`: the `kratos` and `hydra` database roles.
+1. `scripts/07-postgres-secrets.sh`: the `kratos`, `hydra` and `keto` database roles.
 2. `scripts/08-cloudflare-dns-token.sh`: cert-manager needs it for the `*.sanskararora.in` certificate of the public Gateway.
 3. `scripts/13-site-secrets.sh`: the git write key that Flux image automation uses, also for `sso-ui`.
 4. `scripts/14-cloudflare.sh tunnel-secret`: the tunnel's run token for cloudflared.
@@ -37,7 +37,7 @@ Then:
 7. `scripts/14-cloudflare.sh preview`. If it shows missing tunnel routes or DNS records, `scripts/14-cloudflare.sh up`.
 8. Without the old Postgres data nobody exists any more. Create yourself first, sign in, enrol TOTP, then add the others (`sso-users-and-roles.md`). Everyone gets a new account id and enrols TOTP again:
    ```
-   scripts/17-sso-users.sh add <username> --email <email> --groups admins --name "<name>" --github-id <id>
+   scripts/17-sso-users.sh add <username> --email <email> --roles admins --groups admins --name "<name>" --github-id <id>
    ```
 9. `scripts/18-sso-test-login.sh` shows a complete sign-in.
 10. On msi: `scripts/19-kubelet-authorization.sh --apply`. A fresh MicroK8s lets anyone with a cluster login use the kubelet, which includes running commands in the Postgres pod.
@@ -59,17 +59,19 @@ Go on past the second command when it shows no `pg-` pods or volumes, and past t
 
 **Then, with new and empty databases:**
 
-1. Check that the databases exist again: `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -Atc "select datname from pg_database"`. If `kratos` or `hydra` is missing, delete its object so that Flux creates it anew: `kubectl -n databases delete database pg-kratos` (or `pg-hydra`), then `flux reconcile kustomization apps`.
+1. Check that the databases exist again: `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -Atc "select datname from pg_database"`. If `kratos`, `hydra` or `keto` is missing, delete its object so that Flux creates it anew: `kubectl -n databases delete database pg-kratos` (or `pg-hydra`, `pg-keto`), then `flux reconcile kustomization apps`.
 2. Create the tables: they are made by a job that runs only on a Helm upgrade, so force one.
    ```
    flux reconcile helmrelease kratos -n ory --force
    flux reconcile helmrelease hydra -n ory --force
+   flux reconcile helmrelease keto -n ory --force
    ```
-3. Restart both, because they read the identity of their database only once, at start:
+3. Restart them, because they read the identity of their database only once, at start. `sso-ui` fills the bundles `admins` and `viewer` again when it starts; give everybody else their roles one by one:
    ```
-   kubectl -n ory rollout restart deploy/kratos deploy/hydra
+   kubectl -n ory rollout restart deploy/kratos deploy/hydra deploy/keto deploy/sso-ui
    kubectl -n ory rollout status deploy/kratos
    kubectl -n ory rollout status deploy/hydra
+   kubectl -n ory rollout status deploy/keto
    ```
 4. Register the OAuth clients again: `kubectl -n ory rollout restart deploy/hydra-hydra-maester`, then check its log for errors.
 5. Create the people (step 8 above), then run `scripts/18-sso-test-login.sh`.
@@ -85,9 +87,9 @@ scripts/16-ory-secrets.sh --recover
 
 Both print what they copied. Other tools have their own sections in that file and are not covered here. If the cluster is gone as well, there is nothing to copy from: follow "After a cluster rebuild"; keep a copy of `passwords.json` somewhere safe outside this machine.
 
-## A failed upgrade of Kratos or Hydra
+## A failed upgrade of Kratos, Hydra or Keto
 
-After a failed Helm upgrade (Postgres down for more than 10 minutes, registry unreachable) Flux tries again every 5 minutes until it works; it never goes back to an older version by itself, because the database may already have been changed for the new one. A mistake in the configuration keeps failing until it is corrected in git. After every push that touches `kratos.yaml` or `hydra.yaml`:
+After a failed Helm upgrade (Postgres down for more than 10 minutes, registry unreachable) Flux tries again every 5 minutes until it works; it never goes back to an older version by itself, because the database may already have been changed for the new one. A mistake in the configuration keeps failing until it is corrected in git. After every push that touches `kratos.yaml`, `hydra.yaml` or `keto.yaml`:
 
 ```
 flux get helmreleases -n ory
@@ -105,7 +107,7 @@ flux reconcile helmrelease <name> -n ory --force
 
 ## Who may connect to the SSO databases
 
-`pg_hba` in `apps/homelab/postgres/cluster.yaml`: only the role `kratos` into the database `kratos`, only `hydra` into `hydra`, only from pods and only with TLS. `psql` from the LAN is refused for these two, also as `postgres`; use `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -d kratos`. The other databases are unchanged.
+`pg_hba` in `apps/homelab/postgres/cluster.yaml`: only the role `kratos` into the database `kratos`, only `hydra` into `hydra`, only `keto` into `keto`, only from pods and only with TLS. `psql` from the LAN is refused for these three, also as `postgres`; use `kubectl -n databases exec pg-1 -c postgres -- psql -U postgres -d kratos`. The other databases are unchanged.
 
 ## HTTPS only
 

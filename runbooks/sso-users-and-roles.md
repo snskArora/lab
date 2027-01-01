@@ -1,6 +1,6 @@
-# SSO users, groups and roles
+# SSO users and roles
 
-Status on 2026-12-30: the SSO is live for `metrics.`, `logs.` and `grafana.`, Airflow's connection is written, and the user script is in use. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
+Status on 2027-01-01: roles from Keto are written and tested on the workstation, not live yet; until the switch, apps follow groups. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 This repo is public: never write a real email address, username list or GitHub id into this file or any tracked file.
 
@@ -8,28 +8,30 @@ This repo is public: never write a real email address, username list or GitHub i
 
 - A **person** is one identity in Kratos. Nobody can create their own; you create every one.
 - A person logs in with **GitHub** or **username + password**, then always a **TOTP** code.
-- A person has a list of **groups**. Groups are stored in a field only the admin API can write, and are copied into every token as the `groups` claim.
-- A **group** is only a name. What it means is defined where it is checked:
+- A person holds **roles**. A role belongs to one app and says what they may do there, such as `grafana.edit`.
+- A **bundle** is a named set of roles. Giving somebody a bundle gives every role in it, also ones added later.
+- Keto stores who holds what. `sso-ui` asks it at every sign-in and every token refresh, and puts the app's own name for the role into the token (`role`: `Editor`). Someone with several roles in one app gets the highest. No role in an app means no access to it.
+- **If Keto is down, sign-ins and refreshes are refused** (decided 2027-01-01): metrics, logs and Grafana close within 5 minutes, Airflow within 15. The LAN names still work with the local logins.
 
-| Where | What a group decides there | Defined in |
+Which roles exist is decided in git, in one file per app:
+
+| App | File | Roles, lowest first -> what the app receives |
 |---|---|---|
-| Consent gate (`sso-ui`) | Which apps the person may log into at all | `metadata.allowed_groups` on the app's client in `apps/homelab/ory/clients.yaml` (see `sso-connect-an-app.md`) |
-| Envoy | Which routes, paths and methods | the app's `SecurityPolicy` |
-| vmauth | Which paths, metrics and log streams | One rule per group in `apps/homelab/monitoring/vmauth.yaml`, with a forced filter where wanted (see `sso-vmauth-rules.md`) |
-| Grafana | Role | `role_attribute_path` in `apps/homelab/monitoring/grafana/grafana.yaml` |
-| Airflow | Role | `AUTH_ROLES_MAPPING` in `apps/homelab/airflow/helmrelease.yaml` |
+| Grafana | `apps/homelab/monitoring/grafana/sso-roles.jsonc` | `grafana.view` -> Viewer, `grafana.edit` -> Editor, `grafana.admin` -> Admin |
+| Airflow | `apps/homelab/airflow/sso-roles.jsonc` | `airflow.view` -> Viewer, `airflow.trigger` -> User, `airflow.admin` -> Admin |
+| Metrics | `apps/homelab/monitoring/sso-roles-metrics.jsonc` | `metrics.read` |
+| Logs | `apps/homelab/monitoring/sso-roles-logs.jsonc` | `logs.read` |
+| The SSO itself | `apps/homelab/ory/sso-roles.jsonc` | `iam.viewer` (sees the Ory side: people, roles, service accounts), `iam.new_user.invite`, `iam.role.assign`. The first and last do nothing until the management page exists |
 
-Starting groups:
+Every Grafana role can query **all** metrics and logs, because open-source Grafana cannot limit data sources inside an org. Logs can hold sensitive details.
 
-| Group | Meaning at the start |
-|---|---|
-| `admins` | Listed in `allowed_groups` of every app, admin role in every app |
-| `metrics` | May read all metrics on `metrics.` |
-| `logs` | May read all logs on `logs.` |
-| `grafana` | Viewer in Grafana. That includes reading **all** metrics and logs, because open-source Grafana cannot limit data sources inside an org: give it only to people who may |
-| `airflow` | `User` in Airflow: see and trigger DAGs, no connections or variables |
+| Bundle | Holds | Kept up to date by |
+|---|---|---|
+| `admins` | Every role in the files | `sso-ui`, each time it starts |
+| `viewer` | `iam.viewer` and the view role of every app (marked `"viewer": true` in the files) | `sso-ui`, each time it starts |
+| `grafana`, `airflow`, `metrics`, `logs` | The role the old group of that name gave | made once by `scripts/21-sso-copy-groups.sh` |
 
-Keep group names opaque and few (about 20 at most): the list travels in a browser cookie.
+**koshpal is not part of this yet.** It still uses the old groups: `koshpal` lets people in, `admins` makes them its admin. `admins` as a group and `admins` as a bundle are two separate things, so a new administrator who also needs koshpal gets both.
 
 ## 2. Tooling
 
@@ -37,10 +39,12 @@ Keep group names opaque and few (about 20 at most): the list travels in a browse
 
 | Subcommand | Does |
 |---|---|
-| `list [--no-groups]` | Everyone: username, state, TOTP, GitHub, groups. With `--no-groups` only people who have none, such as new sign-ups |
+| `list [--no-roles]` | Everyone: username, state, TOTP, GitHub, and the roles and bundles given to them. With `--no-roles` only people who have none, such as new sign-ups |
 | `show <user>` | One person in detail |
-| `add <user> --email <email> --groups <g1,g2> [--name <name>] [--github-id <id>]` | Create a person; refuses a taken username, email or GitHub account |
-| `groups <user> [--add g1,g2] [--remove g1,g2]` | Show or change groups |
+| `add <user> --email <email> --roles <r1,r2> [--groups <g1,g2>] [--name <name>] [--github-id <id>]` | Create a person; refuses a taken username, email or GitHub account |
+| `roles` | Every live role, and what each bundle holds |
+| `roles <user> [--add r1,r2] [--remove r1,r2]` | Show or change what a person was given. Takes roles and bundles; refuses names that do not exist |
+| `groups <user> [--add g1,g2] [--remove g1,g2]` | The same for the old groups, for koshpal only |
 | `password-link <user>` | Print a one-time link (1 hour) where they set a new password |
 | `signout <user>` / `signout --all` | End sessions and revoke tokens; the account stays active |
 | `reset-totp <user>` | Delete a lost TOTP and end their sessions |
@@ -53,13 +57,13 @@ A GitHub account can be linked by you at creation (`--github-id`), or later by t
 
 ### By invite link (the person does the work)
 
-1. Sign in at `https://auth.sanskararora.in` and open **Invite someone**. You need the group `admins`, and a sign-in from the last 15 minutes; otherwise you are asked again.
+1. Sign in at `https://auth.sanskararora.in` and open **Invite someone**. You need the role `iam.new_user.invite` (`admins` holds it), and a sign-in from the last 15 minutes; otherwise you are asked again.
 2. Create a link and send it over a channel you trust. It is shown once, works for 24 hours and makes one account. Opening it changes nothing, so a chat preview does not use it up. Cancel it on the same page if it went to the wrong place.
 3. The person chooses a username and email, sets a password and sets up an authenticator app. If they stop halfway, the same link lets them continue until the authenticator app is set up. Then it is spent.
 4. They verify their email by linking GitHub in the settings and choosing one of its verified addresses. Until then, apps that ask for an email stay closed.
-5. `scripts/17-sso-users.sh list --no-groups` shows them. Give them groups: `scripts/17-sso-users.sh groups <username> --add <g1,g2>`.
+5. `scripts/17-sso-users.sh list --no-roles` shows them. Give them roles: `scripts/17-sso-users.sh roles <username> --add <r1,r2>`.
 
-People can change their username, which removes all their groups, and their email, which unlinks GitHub and has to be verified again. Do not rename the only member of `admins`: the script can add the group again, the pages cannot.
+People can change their username, which removes all their roles and groups, and their email, which unlinks GitHub and has to be verified again. Do not rename the only member of `admins`: the script can give it back, the pages cannot.
 
 ### By script (you do the work)
 
@@ -72,16 +76,16 @@ An email you enter here counts as verified.
    curl -s https://api.github.com/users/<github-username> | jq .id
    ```
    Confirm with the person that the profile is theirs.
-3. **Create the identity** with its groups:
+3. **Create the identity** with its roles:
    ```
-   scripts/17-sso-users.sh add <username> --email <email> --groups <g1,g2> --name "<name>" --github-id <id>
+   scripts/17-sso-users.sh add <username> --email <email> --roles <r1,r2> --name "<name>" --github-id <id>
    ```
    Leave `--github-id` out for a password-only person.
 4. **Hand over the first credential.**
    - GitHub sign-in: nothing to hand over. They click "Sign in with GitHub".
    - Password: `scripts/17-sso-users.sh password-link <username>` prints a one-time link, valid for one hour. Send it over a channel you trust; whoever opens it first sets the password. You never see the password. The link works once: a chat app or mail scanner that opens links to preview them uses it up, so send it as plain text where nothing previews it, and make a new one if it arrives dead. A link sent to the wrong place cannot be withdrawn by `signout` or by a newer link: `disable <user>` until its hour is over, then `enable <user>` and make a new one. After opening it the person should set the password straight away (the page stops accepting the change after 15 minutes).
 5. **They enrol TOTP.** With a password link they arrive on the settings page and scan the QR code there. After a GitHub sign-in they open `https://auth.sanskararora.in/settings` themselves, or follow the link on the "Set up two-step verification" page that the first app shows them. Until they have, the consent gate refuses every app. TOTP cannot be set up on their behalf.
-6. **Check**: `show <user>` says TOTP is enrolled; they can open exactly the apps their groups allow.
+6. **Check**: `show <user>` says TOTP is enrolled; they can open exactly the apps their roles allow.
 
 With no SMTP yet there is no self-service recovery. When SMTP arrives with alerting, recovery by email can be revisited; note that email recovery is then a way around a lost password, so it must still end at the TOTP prompt.
 
@@ -89,34 +93,36 @@ With no SMTP yet there is no self-service recovery. When SMTP arrives with alert
 
 | Change | How | Takes effect |
 |---|---|---|
-| Add to / remove from a group | `groups <user> --add/--remove` | `metrics.` and `logs.`: within 5 minutes, at the next token refresh. Grafana: someone left without any of its groups is out within 5 minutes; a changed role (for example `admins` taken away, `grafana` kept) arrives only at their next sign-in, so run `signout <user>` as well. Airflow: both within 15 minutes |
-| Change what a group means in one tool | Edit that tool's mapping in git (table in section 1), commit, let Flux apply | Once Flux has applied it: `allowed_groups` at the next token refresh (within 5 minutes), the Gateway policy within seconds, vmauth within about a minute. Grafana restarts by itself and uses the new mapping at each person's next sign-in. Airflow restarts by itself and uses the new mapping within 15 minutes |
-| Give one person something nobody else has | Make a group for it. Do not write rules on a single user id; they are invisible later |  |
+| Give or take a role or bundle | `roles <user> --add/--remove` | `metrics.` and `logs.`: within 5 minutes, at the next token refresh. Grafana: someone left without any of its roles is out within 5 minutes; a changed role (for example Admin to Viewer) arrives only at their next sign-in, so run `signout <user>` as well. Airflow: both within 15 minutes |
+| Add, change or remove a role | Edit the app's role file, commit, let Flux apply (section 5) | `sso-ui` restarts by itself and updates `admins` and `viewer`. A removed role counts for nobody from then on |
+| Give one person something nobody else has | Make a role for it. Do not write rules on a single user id; they are invisible later |  |
 
-## 5. Adding a group
+## 5. Adding a role
 
-1. Pick an opaque name.
-2. Decide what it means, layer by layer, and edit only the layers it touches:
-   - consent gate: which clients it may log into (`allowed_groups` of each client in `apps/homelab/ory/clients.yaml`);
-   - Envoy: which routes / paths (`SecurityPolicy` `authorization.rules`);
-   - vmauth: which rule it gets, and which filter is forced on it (`sso-vmauth-rules.md`);
-   - Grafana: which role;
-   - Airflow: which role.
-3. Commit, let Flux apply.
-4. Assign people: `groups <user> --add <group>`.
-5. Test with a person who has only that group: what they should see works, and one thing they should not see is refused.
-6. Log the group and its meaning in `decision.md`.
+1. Add a line to the app's `sso-roles.jsonc`, in the right place: **lowest first**, because someone with several roles gets the last one they hold. `//` comments and trailing commas are allowed.
+   ```
+   { "name": "airflow.op", "title": "Manage connections and runs", "app_role": "Op" },
+   ```
+   - `name`: `<app>.<something>`. Do not rename a role that people hold: to Keto the new name is a new role.
+   - `app_role`: what the app receives. Nobody checks yet that the app knows this name (that comes with the reconciler), so look it up there.
+   - `"viewer": true` also puts it into the bundle `viewer`, for everybody who has that.
+   - `admins` gets every new role by itself.
+2. Teach the app the name, if it does not know it yet: Airflow `AUTH_ROLES_MAPPING` in `helmrelease.yaml`; metrics and logs `public-sso.yaml` and `vmauth.yaml` (`sso-vmauth-rules.md`). Grafana knows only Viewer, Editor and Admin.
+3. Commit, let Flux apply. `scripts/17-sso-users.sh roles` must list it. If it does not, `sso-ui` refused the files and the old version keeps running: `kubectl -n ory logs -l app=sso-ui` says why.
+4. Give it to somebody and test: one thing they should see works, one thing they should not see is refused.
+
+A new app needs a new file, listed in `apps/homelab/kustomization.yaml` (see `sso-connect-an-app.md`).
 
 ## 6. Fine-grained separation, tool by tool
 
 | Tool | Finest boundary available in open source | How |
 |---|---|---|
-| VictoriaMetrics | Per label set | vmauth forces a filter per group that the group cannot widen, if it is written as in `sso-vmauth-rules.md` |
-| VictoriaLogs | Per log stream (namespace, pod, container, node) | vmauth forces `extra_stream_filters` per group (`sso-vmauth-rules.md`) |
+| VictoriaMetrics | Per label set | vmauth forces a filter per role that the person cannot widen, if it is written as in `sso-vmauth-rules.md` |
+| VictoriaLogs | Per log stream (namespace, pod, container, node) | vmauth forces `extra_stream_filters` per role (`sso-vmauth-rules.md`) |
 | Grafana | Org, then folder and dashboard | One org per audience with data sources that point at vmauth with that audience's filters. Per-data-source permissions and custom roles are Enterprise only. Not set up: one org for everybody (decided 2026-12-28) |
 | Airflow | Per DAG, per action | Custom FAB roles + `access_control` on each DAG |
 | Any gateway-wall app | Path and method | Envoy `authorization` rules |
-| Kubernetes, Postgres | Per service principal, short-lived | Workload IAM phase: Keto tuples + the act-as broker |
+| Kubernetes, Postgres | Per service principal, short-lived | Workload IAM phase: Keto + the act-as broker |
 
 ## 7. Lost things
 
@@ -141,7 +147,8 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 - "Signed in as someone else" or an error page right after logging in, on a browser another person used before: the browser still holds the earlier person's remembered login. Open `https://auth.sanskararora.in/logout`, press the button, then sign in again.
 - "Set up two-step verification": the account has no TOTP yet, or it was removed on the settings page. Enrol it on the settings page; the app opens afterwards.
 - "An email containing a recovery link has been sent" on the recovery page: no email is ever sent, there is no mail server. The person has to ask you for a `password-link <user>`.
-- "No access to <app>": the account is in none of the app's groups. `groups <user> --add <group>`.
+- "No access to <app>": the account holds no role in that app. `roles <user> --add <role>`.
+- "Something went wrong" at every app, and "Your roles cannot be read right now" on the start page: Keto does not answer. `kubectl -n ory get pods` and `kubectl -n ory logs deploy/keto`.
 
 - Grafana shows its own login page with an error, or Airflow "Sign-in failed", after an SSO sign-in: most often a Grafana account with the same username or email already exists and is not tied to this SSO account (accounts are never matched by name or email, or somebody could take one over). Rename or delete the old one as the local admin on the LAN. The password form on that page does not work on the public name.
 - The account's other devices were signed out: that happens after every password change, on purpose.
@@ -151,7 +158,7 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 - Keep at least two ways for yourself to log in (GitHub and password), each with TOTP.
 - The break-glass admins in Grafana and Airflow are not SSO users. Their passwords live in `passwords.json`. They work only on the LAN: `https://grafana.lab.sanskararora.in` and `https://airflow.lab.sanskararora.in`.
 - Cluster access (kubectl on the workstation) is above all of this: whoever has it can call the admin APIs. That is why the user script needs no SSO login, and why the workstation is part of the trust boundary.
-- Review `list` now and then: people with no TOTP enrolled, people in `admins`.
+- Review `list` now and then: people with no TOTP enrolled, people with `admins`.
 - After any suspicion that a session cookie or token leaked: `signout --all`. Everyone signs in again. That ends sessions only: whoever held a session less than 15 minutes old could also have set a new password, TOTP or GitHub link. So check the person afterwards as in section 11.
 - Secrets and how to replace them: `sso-secrets.md`.
 
@@ -161,11 +168,11 @@ A reset request is the classic way in for an impostor. Never reset on the streng
 2. `show <user>`: `github:` shows the number of the linked GitHub account. Compare it with the person's own: `curl -s https://api.github.com/users/<github-username> | jq .id`.
 3. Ask the person, over another channel, to sign in with their own password or GitHub account and their own code.
 
-If the number is wrong, or their password or code no longer works, do not repair the account: `reset-totp` alone leaves a foreign password or GitHub link in place. Note the email, name and groups from `show`, then (groups separated by commas, without spaces):
+If the number is wrong, or their password or code no longer works, do not repair the account: `reset-totp` alone leaves a foreign password or GitHub link in place. Note the email, name, roles and groups from `show`, then (separated by commas, without spaces; leave `--groups` out if there are none):
 
 ```
 scripts/17-sso-users.sh delete <user>
-scripts/17-sso-users.sh add <user> --email <email> --groups <groups> --name "<name>"
+scripts/17-sso-users.sh add <user> --email <email> --roles <roles> --groups <groups> --name "<name>"
 scripts/17-sso-users.sh password-link <user>
 ```
 

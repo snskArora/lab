@@ -240,7 +240,7 @@ spec:
                     "username": claims["sub"],
                     "first_name": (claims.get("name") or claims.get("preferred_username") or "")[:256],
                     "email": claims.get("email") or f"{claims['sub']}@email.notfound",
-                    "role_keys": claims.get("groups") or [],
+                    "role_keys": [claims.get("role") or ""],
                 }
 
             def auth_user_oauth(self, userinfo, rotate_session_id=True):
@@ -282,7 +282,7 @@ spec:
         SECURITY_MANAGER_CLASS = SecurityManager
         AUTH_TYPE = AUTH_OAUTH
         AUTH_USER_REGISTRATION = False
-        AUTH_ROLES_MAPPING = {"admins": ["Admin"], "airflow": ["User"]}
+        AUTH_ROLES_MAPPING = {"Viewer": ["Viewer"], "User": ["User"], "Admin": ["Admin"]}
         OAUTH_PROVIDERS = [
             {
                 "name": "sso",

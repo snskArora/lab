@@ -1,6 +1,6 @@
 # Connecting an app or tool to the SSO
 
-Status on 2026-12-30: pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B: live for Grafana, written for Airflow. Pattern C is a draft until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
+Status on 2027-01-01 (roles written, not live yet): pattern A matches what is deployed for `metrics.` and `logs.` (`apps/homelab/ory/clients.yaml`, `apps/homelab/monitoring/public-sso.yaml`). Pattern B: live for Grafana, written for Airflow. Pattern C is a draft until the first machine client. All commands run on the workstation (sunny), in `~/github/lab`. Background: `../../sso-architecture.md`.
 
 ## 1. Pick the pattern
 
@@ -16,7 +16,7 @@ Rule of thumb: if the app needs to know *who* you are inside it, use B. If it on
 Facts that apply to every pattern:
 
 - Issuer: `https://auth.sanskararora.in`. Discovery document: `https://auth.sanskararora.in/.well-known/openid-configuration`. Keys: `https://auth.sanskararora.in/.well-known/jwks.json`.
-- Claims in the ID token: `sub` (stable user id) and `groups` (list of strings) always; `email` only when the client asks for the `email` scope (such a client opens only for people with a verified email); `preferred_username` and `name` only with the `profile` scope.
+- Claims in the ID token: `sub` (stable user id) and `role` (one string, the app's own name for the person's role) always; `email` only when the client asks for the `email` scope (such a client opens only for people with a verified email); `preferred_username` and `name` only with the `profile` scope.
 - Key users on `sub`, never on `email`.
 - Access and ID tokens live 5 minutes. Ask for the `offline_access` scope so the client can refresh.
 - TOTP is already enforced before any token is issued. The app does not need to check it.
@@ -26,9 +26,23 @@ Facts that apply to every pattern:
 
 ### 2.1 Choose who may use it
 
-Decide which groups may open the app. Use an existing group or add one (see `sso-users-and-roles.md`, "Adding a group"). Nothing admits `admins` automatically: list `admins` in `allowed_groups` of every client.
+Write the app's roles into a file next to the app, for example `apps/homelab/myapp/sso-roles.jsonc`, lowest role first:
 
-The list goes on the client itself (`metadata.allowed_groups`, next section). A client without it is refused for everyone.
+```
+{
+  "app": "myapp",
+  "title": "My App",
+  "client": "myapp",
+  "roles": [
+    { "name": "myapp.view", "title": "Look at things", "app_role": "viewer", "viewer": true },
+    { "name": "myapp.admin", "title": "Change things", "app_role": "admin" },
+  ],
+}
+```
+
+- `client` is the client id from section 2.2. `app_role` is what the app receives in the claim `role`.
+- `"viewer": true` gives the role to everybody with the bundle `viewer`. Leave it out for a sensitive app. `admins` gets every role by itself.
+- Add the file to the list in `apps/homelab/kustomization.yaml`: `- myapp.jsonc=myapp/sso-roles.jsonc`.
 
 ### 2.2 Register the client in git
 
@@ -54,7 +68,7 @@ spec:
   postLogoutRedirectUris:
     - https://myapp.sanskararora.in/
   metadata:
-    allowed_groups: [myapp, admins]
+    access: roles
 ```
 
 2. Run `scripts/16-ory-secrets.sh` **before** pushing. It reads the client names from `clients.yaml`, generates each missing client secret into `passwords.json` and creates Secret `oidc-<client id>` in `ory` with keys `client-id` and `client-secret`. If the Secret is missing when Flux applies the client, hydra-maester invents its own id and secret and the app's login fails.
@@ -72,7 +86,7 @@ spec:
 - Changing a client secret later: `sso-secrets.md`.
 - `postLogoutRedirectUris` must be exactly `https://<host>/`, with the trailing slash: that is what Envoy sends on sign-out.
 - The client id is the object's name; the secret is hex because Envoy sends it without escaping.
-- `metadata.allowed_groups` is the consent gate's list: only people in one of these groups get tokens for this app. Leave it out and nobody gets in. The app or the Gateway still checks groups itself; this is the second lock.
+- `metadata.access: roles` tells the consent gate to ask for a role from the app's role file. Without it, or without the file, nobody gets in. The app or the Gateway still checks the role itself; this is the second lock. (koshpal still uses the older form, `allowed_groups` with a `groups` claim.)
 
 ### 2.3 Route it through the public Gateway
 
@@ -90,7 +104,7 @@ spec:
 
 ## 3. Pattern A: gateway wall
 
-One `SecurityPolicy` attached to the app's route does three things: runs the login, verifies the token, checks the group.
+One `SecurityPolicy` attached to the app's route does three things: runs the login, verifies the token, checks the role.
 
 ```yaml
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -139,27 +153,27 @@ spec:
   authorization:
     defaultAction: Deny
     rules:
-      - name: allowed-groups
+      - name: allowed-roles
         action: Allow
         principal:
           jwt:
             provider: sso
             claims:
-              - name: groups
-                valueType: StringArray
-                values: [myapp, admins]
+              - name: role
+                valueType: String
+                values: [viewer, admin]
 ```
 
 Notes:
 
 - `defaultAction: Deny` is the point: a route with a typo in its rules lets nobody in, instead of everybody.
-- Rules can also match path and method, first match wins. Use that for "group X may read, only admins may write".
+- Rules can also match path and method, first match wins. Use that for "viewers may read, only admins may write".
 - The `oidc` block only runs the login. It does not check the token. The `jwt` block does, and `audiences` must be this app's client id, or a token issued for any other app would pass.
 - The route must also match `/oauth2/callback` and `/logout`, or those two addresses never reach the policy.
 - The token exchange and the key download stay in-cluster (`http://hydra-public.ory...`); only the browser redirect uses the public name.
 - `/logout` on the app signs the person out of the SSO as a whole, then returns to the app's front page.
 - Envoy forwards the decrypted tokens to the app in the `Cookie` header (and in `Authorization` with `forwardIDToken`). An app that does not need them should not get them: vmauth strips both for metrics and logs.
-- Finer rules than "in or out" belong behind the wall. For metrics and logs that is vmauth (`apps/homelab/monitoring/vmauth.yaml`): the policy forwards the ID token with `forwardIDToken.header: Authorization`, and vmauth holds one entry per group with its forced filters. How to add one: `sso-vmauth-rules.md`. An app that reads a header can be given a scalar claim (`claimToHeaders`); lists cannot be passed that way.
+- Finer rules than "in or out" belong behind the wall. For metrics and logs that is vmauth (`apps/homelab/monitoring/vmauth.yaml`): the policy forwards the ID token with `forwardIDToken.header: Authorization`, and vmauth holds one entry per role with its forced filters. How to add one: `sso-vmauth-rules.md`. An app that reads a header can be given a scalar claim (`claimToHeaders`); lists cannot be passed that way.
 - A removed person keeps access for at most 5 minutes.
 
 ## 4. Pattern B: native OIDC
@@ -174,12 +188,12 @@ Give the app:
 | Redirect URI | whatever the app documents; register that exact address in the `OAuth2Client` |
 | User id claim | `sub` |
 | Email claim | `email` |
-| Groups claim | `groups` |
+| Role claim | `role` |
 | Token signature check | on, with the JWKS address above (some apps, Grafana included, do not check by default) |
 
 Then:
 
-1. Map groups to the app's roles in the app's own config. No match must mean no access, not a default role.
+1. Have the app take its role from `role`. No match must mean no access, not a default role.
 2. Turn off self-registration inside the app, and decide whether "create the user on first login" is on (it has to be for Grafana and Airflow).
 3. Keep one local admin for break-glass, with a username and email that no SSO user has, and refuse its login path on the public route so that it only works through the LAN Gateway.
 4. Make sure the app sees `X-Forwarded-Proto: https`; otherwise it builds `http://` callback addresses.
@@ -189,7 +203,7 @@ Specifics:
 
 - **Grafana** (live since 2026-12-30, `apps/homelab/monitoring/grafana/grafana.yaml`): `[auth.generic_oauth]`, and the rules on its public route.
   - The redirect address is derived from `root_url` only, so SSO works on exactly one hostname, `grafana.sanskararora.in`. The LAN name sends its SSO button there and keeps the local login form.
-  - Signature check: `validate_id_token` with `jwk_set_url`; off by default. `role_attribute_strict: true` turns "no matching group" into "no access".
+  - Signature check: `validate_id_token` with `jwk_set_url`; off by default. `role_attribute_strict: true` turns "no valid role" into "no access".
   - `use_refresh_token: true` makes Grafana refresh every 5 minutes and end the session when that is refused. It does not read the role again at a refresh.
   - The Gateway refuses `POST /login` and `Authorization: Basic` on the public name (Grafana takes a password in both), and sends `GET /login` to the SSO, except when the `login_error` cookie says there is an error to show; without that exception a refused person would go round in a loop.
   - One org for everybody (decided 2026-12-28): in the open-source build everyone in an org can query all its data sources, so letting someone into Grafana means letting them read all metrics and logs. One org per audience (`org_mapping`) is the way to real separation.
@@ -202,7 +216,7 @@ For a script or service calling an API behind the SSO, without a person.
 - Register an `OAuth2Client` with `grantTypes: [client_credentials]` and no redirect address.
 - The caller gets a token from `https://auth.sanskararora.in/oauth2/token` with its id and secret, and sends it as `Authorization: Bearer`.
 - The route's `SecurityPolicy` has `jwt` + `authorization` only (no `oidc` block), matching on the client's `sub` or a scope.
-- These tokens carry no `groups` and no TOTP, so give each machine client its own narrow rule. Do not add machine clients to person groups.
+- These tokens carry no `role` and no TOTP, so give each machine client its own narrow rule. Do not give machine clients a person's roles.
 
 To verify before the first use: token format for such clients (opaque by default; the gateway needs JWT, which can be set per client).
 
@@ -223,13 +237,13 @@ For a second app, `sso-ui` needs a small change first: it knows one lookup clien
 ## 7. Finishing checklist
 
 - [ ] Client in `apps/homelab/ory/clients.yaml`, `scripts/16-ory-secrets.sh` run before the push, ReferenceGrant lists its Secret (pattern A).
-- [ ] `metadata.allowed_groups` set on the client.
+- [ ] Role file written, listed in `apps/homelab/kustomization.yaml`, and `metadata.access: roles` set on the client.
 - [ ] Route on the public Gateway, tunnel route applied, the `.lab` name still works from the LAN.
 - [ ] NetworkPolicy: only Envoy (or vmauth) reaches the pods.
 - [ ] Not logged in -> redirected to `auth.sanskararora.in`.
-- [ ] Logged in, in the group -> in. Logged in, not in the group -> refused.
+- [ ] Logged in with a role -> in. Logged in without one -> refused.
 - [ ] A person with no TOTP enrolled gets nothing.
-- [ ] Removing the person from the group cuts access within 5 minutes (A) or at the app's session end (B).
+- [ ] Taking the role away cuts access within 5 minutes (A) or at the app's session end (B).
 - [ ] Break-glass works from the LAN and is refused on the public name (B).
 - [ ] Link added to the header/footer list (`my_site` config, and `SSO_LINKS` in `apps/homelab/ory/sso-ui.yaml`).
 - [ ] Decision and implementation notes in `decision.md` / `pad.md`.

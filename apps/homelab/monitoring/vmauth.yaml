@@ -25,7 +25,7 @@ data:
             issuer: https://auth.sanskararora.in
           match_claims:
             aud: "^vmui-metrics$"
-            groups: "^(metrics|admins)$"
+            role: "^read$"
             iss: "^https://auth\\.sanskararora\\.in$"
         url_map:
           - src_hosts: ["metrics\\.sanskararora\\.in"]
@@ -54,7 +54,7 @@ data:
             issuer: https://auth.sanskararora.in
           match_claims:
             aud: "^vmui-logs$"
-            groups: "^(logs|admins)$"
+            role: "^read$"
             iss: "^https://auth\\.sanskararora\\.in$"
         url_map:
           - src_hosts: ["logs\\.sanskararora\\.in"]

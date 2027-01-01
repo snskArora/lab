@@ -1,6 +1,6 @@
 # SSO secrets: what each one protects and how to replace it
 
-The secrets of the SSO are recorded in `passwords.json` (section `.ory`, plus the two database passwords in `.postgres`) and applied to the cluster by `scripts/16-ory-secrets.sh` and `scripts/07-postgres-secrets.sh`; two more that the scripts do not manage are listed at the end. Pods read their Secrets when they start. All commands run on the workstation (sunny), in `~/github/lab`.
+The secrets of the SSO are recorded in `passwords.json` (section `.ory`, plus the three database passwords in `.postgres`) and applied to the cluster by `scripts/16-ory-secrets.sh` and `scripts/07-postgres-secrets.sh`; two more that the scripts do not manage are listed at the end. Pods read their Secrets when they start. All commands run on the workstation (sunny), in `~/github/lab`.
 
 None of the replacements below has been run on this cluster yet. The steps follow from how the scripts, Kratos, Hydra and hydra-maester work (checked in their source on 2026-12-28); do the first one of each kind at a quiet time.
 
@@ -16,7 +16,7 @@ None of the replacements below has been run on this cluster yet. The steps follo
 | koshpal's lookup key | `.ory.sso_ui.lookup_koshpal_key` | The `sso-ui` lookup that tells koshpal about a person. A copy is Secret `sso-lookup` in namespace `koshpal` | koshpal cannot check people until both sides run with the new key |
 | OAuth client secret | `.ory.clients.<client id>.client_secret` | One app's login against Hydra | People sign in again on that app |
 | GitHub client secret | `.ory.github.client_secret` | "Sign in with GitHub", reading a person's verified email addresses (`user:email`) | Nothing visible |
-| Database passwords | `.postgres.users.kratos`, `.postgres.users.hydra` | The two databases | A short interruption while the pods restart |
+| Database passwords | `.postgres.users.kratos`, `.postgres.users.hydra`, `.postgres.users.keto` | The three databases | A short interruption while the pods restart |
 | Kratos cookie and default secrets, Hydra cookie secret, login UI secrets | `.ory.kratos.secrets.cookie`, `.default`, `.ory.hydra.secrets.cookie`, `.ory.login_ui.*` | Session cookies and half-finished login flows | Everyone signs in again on `auth.`; apps already open keep working until their session ends |
 | Kratos cipher secret | `.ory.kratos.secrets.cipher` | GitHub tokens of linked accounts stored in the Kratos database | **Do not edit.** Stored values become unreadable |
 | Hydra system secret | `.ory.hydra.secrets.system` | Hydra's signing keys and other data stored in its database | **Do not edit.** Hydra can no longer read its keys |
@@ -88,15 +88,15 @@ kubectl -n ory rollout restart deploy/kratos
 
 The script asks for the new secret (input hidden). Delete the old secret on GitHub once a GitHub sign-in has worked.
 
-### Database password of `kratos` or `hydra`
+### Database password of `kratos`, `hydra` or `keto`
 
-`scripts/07-postgres-secrets.sh` takes the password from the file, so the new value is written into the file first (letters and digits only; the command does not print it). For `hydra`, write `.postgres.users.hydra` instead:
+`scripts/07-postgres-secrets.sh` takes the password from the file, so the new value is written into the file first (letters and digits only; the command does not print it). For the others, write `.postgres.users.hydra` or `.postgres.users.keto` instead:
 
 ```
 ( umask 077; jq --rawfile p <(openssl rand -hex 24 | tr -d '\n') '.postgres.users.kratos = $p' passwords.json > passwords.json.tmp && mv passwords.json.tmp passwords.json )
 scripts/07-postgres-secrets.sh
 scripts/16-ory-secrets.sh
-kubectl -n ory rollout restart deploy/kratos deploy/hydra
+kubectl -n ory rollout restart deploy/kratos deploy/hydra deploy/keto
 ```
 
 Script 07 changes the password in Postgres; script 16 rebuilds the connection strings that contain it. Pods keep their open connections until the restart, but cannot open new ones, so run the four lines without a pause. The hourly housekeeping jobs read the new value at their next run.

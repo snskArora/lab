@@ -30,13 +30,13 @@ kubernetes.namespace_name:airflow level:in(warning,error,critical)
 
 `apiServer.apiServerConfig` in [helmrelease.yaml](helmrelease.yaml) is Airflow's `webserver_config.py`. It replaces three things: the login page, the sign-out and how an SSO person becomes an Airflow account.
 
-- **Public name:** the login page goes straight to the SSO, also when a session is still open. Session and UI token last 15 minutes, then the browser passes through the SSO again without a question, as long as the SSO session lives. A removed person or a changed group therefore takes effect within 15 minutes. The page may reload at that moment and lose a half-filled form.
+- **Public name:** the login page goes straight to the SSO, also when a session is still open. Session and UI token last 15 minutes, then the browser passes through the SSO again without a question, as long as the SSO session lives. A removed person or a changed role therefore takes effect within 15 minutes. The page may reload at that moment and lose a half-filled form.
 - **LAN name:** the password form, for local accounts only. It has the same 15 minute token, renewed by itself.
 - **Accounts** are keyed on the SSO id, which is what Airflow shows as the username; the first name holds the readable one. An existing account with the same email blocks the sign-in ("Sign-in failed") until it is renamed or deleted.
 - **Sign-out** on the public name signs out of the whole SSO.
 - The Gateway refuses everything on the public name that takes a password or hands out further tokens ([httproute.yaml](httproute.yaml)). API tokens can be made on the LAN name only, with a local account.
 
-After an Airflow upgrade: sign in on both names, sign out on the public one, and check that a person without the groups is refused.
+After an Airflow upgrade: sign in on both names, sign out on the public one, and check that a person without an Airflow role is refused. The roles: [sso-roles.jsonc](sso-roles.jsonc).
 
 ## Secrets
 
